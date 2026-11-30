@@ -111,6 +111,189 @@ body {
   gap: 5px;
 }
 
+/* 顶栏中英文切换（覆盖 .topnav-links button 的通用样式） */
+.lang-switch {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.topnav-links .lang-switch button {
+  padding: 1px 8px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-weak);
+  background: none;
+  border: none;
+}
+
+.topnav-links .lang-switch button:hover {
+  color: var(--text-strong);
+  text-decoration: none;
+}
+
+.topnav-links .lang-switch button.on {
+  background: var(--bg-strong);
+  color: var(--bg);
+}
+
+/* 已完成目标：标题前缀的金色奖杯 */
+.goal-trophy {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -2px;
+  margin-right: 4px;
+  color: #e0a400;
+}
+
+/* ---------- 站内信 ---------- */
+
+.notif-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.notif-bell {
+  cursor: pointer;
+  position: relative;
+}
+
+.notif-badge {
+  position: absolute;
+  top: -7px;
+  right: -11px;
+  min-width: 16px;
+  padding: 1px 4px;
+  border-radius: 9px;
+  background: #e5484d;
+  color: #fff;
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+}
+
+.notif-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+}
+
+.notif-panel {
+  position: absolute;
+  top: 40px;
+  right: 0;
+  z-index: 2;
+  width: 340px;
+  max-height: 70vh;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  /* CJK 字体显式排在 generic monospace 之前：等宽字体不含中文字形时，
+     避免回退到度量不一致的字体导致小字号下汉字字身重叠 */
+  font-family: "IBM Plex Mono", "Berkeley Mono", ui-monospace, SFMono-Regular, Menlo,
+    Monaco, Consolas, "Liberation Mono", "Courier New", "Microsoft YaHei", "微软雅黑",
+    "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", monospace;
+  letter-spacing: normal;
+  word-spacing: normal;
+}
+
+/* 面板内标题/按钮强制继承面板字体（覆盖 .topnav-links button 的等宽规则） */
+.notif-head b,
+.notif-head button {
+  font-family: inherit;
+}
+
+.notif-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.notif-item {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.notif-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.notif-del {
+  flex: none;
+  margin-top: 1px;
+  color: var(--text-weak);
+  cursor: pointer;
+  opacity: 0.45;
+  transition: opacity 0.12s ease, color 0.12s ease;
+}
+
+.notif-item:hover .notif-del {
+  opacity: 1;
+}
+
+.notif-item .notif-del:hover {
+  color: #e5484d;
+}
+
+.notif-item:last-child {
+  border-bottom: none;
+}
+
+.notif-item:hover {
+  background: var(--border);
+}
+
+.notif-item.unread {
+  background: rgba(64, 120, 255, 0.08);
+}
+
+.notif-title {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.notif-body {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-weak);
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.notif-time {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-weak);
+  margin-top: 4px;
+}
+
+.notif-empty {
+  padding: 20px;
+  margin: 0;
+  text-align: center;
+  color: var(--text-weak);
+}
+
 /* ---------- 修改密码表单 ---------- */
 
 .auth-dialog {
@@ -492,6 +675,27 @@ a.link:hover {
 .status-pill.accepted { color: #0550ae; background: #ddf4ff; border-color: #54aeff; }
 .status-pill.done { color: #1a7f37; background: #dafbe1; border-color: #4ac26b; }
 .status-pill.failed { color: #d1242f; background: #ffebe9; border-color: #ff8182; }
+/* 目标状态：进行中（绿）/ 已归档（灰） */
+.status-pill.active { color: #1a7f37; background: #dafbe1; border-color: #4ac26b; }
+.status-pill.archived { color: var(--text-weak); background: var(--bg-weak); border-color: var(--border); }
+
+/* 多行输入框只允许纵向拉伸（禁止横向拖宽，避免撑破弹窗） */
+textarea.field { resize: vertical; }
+
+/* 工作区角色标记：规划器（紫，区别于状态 pill） */
+.role-badge {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 11px;
+  line-height: 1.7;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid #b083f0;
+  color: #6639ba;
+  background: #f5f0ff;
+  vertical-align: middle;
+  white-space: nowrap;
+}
 
 /* ---------- 弹窗 ---------- */
 
@@ -525,6 +729,19 @@ a.link:hover {
   margin: 0 0 16px;
   font-size: 18px;
   color: var(--text-strong);
+}
+
+/* 弹窗头部行：标题 + 右上角操作（如「解散团队」） */
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.dialog-head h3 {
+  margin: 0;
 }
 
 /* ---------- 提示条 ---------- */
@@ -874,6 +1091,13 @@ a.link:hover {
   padding: 4px 0 12px;
 }
 
+.plugin-manager-downloads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
 .home-install h2 {
   font-size: 24px;
   color: var(--text-strong);
@@ -920,6 +1144,16 @@ a.link:hover {
 
 .agent-tile svg {
   flex: 0 0 auto;
+}
+
+/* Codex 标识来源：https://github.com/agentsmd/agents.md/blob/main/public/logos/codex.svg */
+.codex-agent-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  background-color: currentColor;
+  mask: url("/codex.svg") center / contain no-repeat;
 }
 
 .home-video {
@@ -1116,6 +1350,7 @@ a.link:hover {
 .nexus-picker {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;  /* 下拉框 / 在线标志 / 操作按钮同一水平线居中对齐 */
   gap: 8px;
   margin: 14px 0 18px;
 }
@@ -1195,6 +1430,40 @@ a.link:hover {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* 空间不足时向上弹出（避免撑出弹窗滚动条） */
+.nexus-select-menu.open-up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+/* 弹窗内：选择框占满一行，菜单宽度随之收紧，杜绝横向滚动条 */
+.dialog .nexus-select-wrap {
+  display: block;
+  width: 100%;
+}
+
+.dialog .nexus-select-btn {
+  width: 100%;
+  min-width: 0;
+}
+
+.dialog .nexus-select-menu {
+  width: 100%;
+  max-width: 100%;
+}
+
+.dialog .nexus-select-item {
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.dialog .nexus-select-item-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .nexus-select-item {
@@ -2702,18 +2971,110 @@ table.ws-grid th {
 }
 
 /* 调用记录页清空按钮：浅色背景，hover 变红（danger 语义） */
-.calls-clear-btn {
+/* 通用「图标 + 文字」操作按钮（原调用记录 clear 按钮抽成复用控件，见 ActionBtn） */
+.action-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 7px 12px;
+  padding: 6px 10px;
   background: none;
   border: 1px solid var(--border);
   border-radius: 6px;
-  color: var(--text-weak);
+  color: var(--text-strong);  /* 默认正常文字色（黑）；灰色只留给 disabled */
   font-family: inherit;
   font-size: 12px;
+  line-height: 1;
   cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+
+.action-btn:hover:not(:disabled) {
+  border-color: var(--text-strong);
+  background: var(--bg-weak);
+}
+
+.action-btn:disabled {
+  color: var(--text-weak);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.action-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+}
+
+/* svg 设为块级，避免 inline 基线在图标下方留缝 */
+.action-btn-icon svg {
+  display: block;
+}
+
+/* 文字与图标同高同中心；再下移 1px 修正 CJK 字形视觉偏上 */
+.action-btn-text {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  line-height: 16px;
+  position: relative;
+  top: 1px;
+}
+
+.action-btn-danger {
+  color: #d1242f;
+}
+
+.action-btn-danger:hover:not(:disabled) {
+  color: #d1242f;
+  border-color: #ff8182;
+  background: #ffebe9;
+}
+
+/* 规划器：标题带图标 / 任务树折叠 */
+.planner-h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.planner-h3-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin-right: 2px;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  color: var(--text-weak);
+  cursor: pointer;
+}
+
+.tree-toggle:hover {
+  color: var(--text-strong);
+  background: var(--bg-weak-hover);
+}
+
+/* 展开时 chevron 朝下；折叠时旋转 -90° 朝右 */
+.tree-toggle svg {
+  transition: transform 0.15s ease;
+}
+
+.tree-toggle.collapsed svg {
+  transform: rotate(-90deg);
+}
+
+.tree-toggle-placeholder {
+  display: inline-block;
+  width: 24px;
 }
 
 /* 文档页表格：命令/工具列固定宽度不换行 */
@@ -2795,4 +3156,13 @@ table.ws-grid th {
 
 .admin-toolbar .nexus-select-wrap {
   flex: 0 0 auto;
+}
+
+/* ---- 规划器（planner）控制页 ---- */
+/* 选中的目标行高亮（下方任务树对应该目标） */
+table.grid tr.planner-row-active td {
+  background: var(--bg-weak-hover);
+}
+table.grid tr.planner-row-active td.strong a.link {
+  text-decoration: underline;
 }

@@ -19,11 +19,15 @@
 
 - **🔗 标准 MCP 工具接入** —— 面向 agent 的操作全部是标准 MCP 工具，opencode、claude code、deepseek harness 等任何支持 MCP 的客户端都能接入
 - **🐝 跨 agent 任务派发** —— 一条指令把任务交给另一个工作区的 agent；前台注入（对方 TUI 实时可见）或后台会话（静默执行）两种方式，结果自动回传。发起方中途放弃等待也不用怕：任务完成后服务端自动提醒它取结果继续
+- **👥 团队与工作区共享** —— 创建团队、邀请或审批成员，把工作区共享到一个或多个团队。队友可以像用工具一样调用共享工作区（只拿最终答复），看不到它的监控流、产物、简报与调用细节
+- **🧭 规划器工作区与控制页** —— 给工作区打上 `role=planner` 标记后，网页「规划器」页可**新建/编辑/归档目标、查看任务树、审批或重拆计划、催促 agent、人工验收**。planner-core 从用户内网**主动外连**平台的 `WS /ws/planner`（平台访问不到 core 的端口）；页面经 REST 下发操作，并渲染 core 从同一通道推回的目标 / 任务树快照
 - **🌐 Web 中枢（Nexus）** —— 网页上直接给在线工作区下指令，实时围观思考 / 工具调用 / 回答，权限请求远程点选应答
 - **👀 监控模式** —— 默认开启：你在 TUI 里的日常对话按轮次实时同步到网页，像给 agent 开了一扇观察窗
 - **💬 飞书 & 微信接入** —— 绑定飞书，或把自己的微信扫码接入为 ClawBot 机器人；在聊天里派任务、收时间线直播/详细流与完成简报、远程应答权限请求（两个渠道全支持）
 - **🛡️ 自托管 & 轻量** —— 单个 FastAPI 服务 + SQLite，一条命令启动，数据完全留在自己机器上
-- **🎛️ 后台管理** —— 独立登录的管理控制台：用户 / 工作区 / 调用量面板
+- **🎛️ 后台管理** —— 独立登录的管理控制台：用户 / 工作区 / 调用量面板 / 安装包上传
+- **🖥️ 桌面插件管理器** —— 首页可下载的 Windows EXE / Linux DEB：自动检测已装客户端与版本，按客户端安装/更新 Swarm 插件，托盘 + 开机自启；安装包可经后台管理页自托管（无本地包时回退 GitHub Release）
+- **🌏 中英双语界面（English / 中文）** —— 顶栏（以及后台管理页）有「中 / EN」切换，整站界面即时切换；语言记在 `localStorage`（默认中文）。所有面向用户文案均双语；代码、命令、字段名与 URL 保持原样
 
 ## 部署
 
@@ -70,15 +74,7 @@ docker build -t agent-swarm -f docker/Dockerfile .
 
 ### 接入 agent 工作区
 
-在装有 AI 编程工具的目标机器上执行首页生成的安装命令：
-
-```bash
-# Linux / macOS
-curl -fsSL http://<server>:8700/download/install.sh | bash -s -- --api-key <你的key>
-
-# Windows (PowerShell)
-& ([scriptblock]::Create((irm http://<server>:8700/download/install.ps1))) -ApiKey <你的key>
-```
+在运行 AI 编程工具的电脑上，从 Swarm 首页下载桌面插件管理器。Windows 运行 EXE，Linux 用软件安装器安装 DEB。Windows 和 Linux 会添加菜单入口，并默认启用开机启动。打开管理器并用 Swarm 账号登录，即可分别或批量安装、更新四个客户端的插件。使用和打包方式见[桌面插件管理器](docs/plugin-manager.md)。
 
 - **opencode**：写入服务配置 → 注册 MCP 端点 → 部署心跳插件 → 拷贝 `/swarm-*` 命令。**重启 opencode 后生效**（V1/V2 双版本自动分流）
 - **claude code**：注册 remote MCP + 本地 keepalive（心跳保活）→ 拷贝 `/swarm-*` 命令。**重启后生效**；claude 仅支持后台会话，不支持前台注入
@@ -169,6 +165,7 @@ FEISHU_APP_SECRET=xxx
 - **面板**：用户数 / 在线工作区数 / 指令总数 + 近 30 天每日指令折线图
 - **用户**：列表（含绑定飞书 ID）、重置密码（一次性展示新密码，不动 API Key）
 - **工作区**：全量列表（归属用户 / 用途 / 当前会话 / 在线状态 / 24h 调用量）
+- **安装包**：上传桌面插件管理器安装包（Windows EXE / Linux DEB）到服务器 `data/`——主页下载按钮改为本服务器直接分发，不再回退 GitHub Release
 
 ### 调用记录
 
@@ -178,6 +175,27 @@ FEISHU_APP_SECRET=xxx
 
 跨工作区的任务有时会跑很久：发起方 agent 等不到结果就收轮去做别的，结果留在任务记录里没人取，工作就停了。虫群会自动补位——任务完成后稍等片刻（默认 60 秒，`AGENT_SWARM_NOTIFY_DELAY` 可调），若结果仍未被发起方取走，服务端会向发起方工作区推送一条**完成提醒**；agent 收到后调用 `a2a_task` 取回结果并继续原本的工作。已取走结果的任务不会重复提醒；发起方离线时提醒会排队，上线即送达；发起方还在等待期间不打扰（每 60 秒复查一次，直到其收轮或取走结果）。提醒只带任务 ID 与取回指引，不重复任务内容，发起方靠自己的上下文继续工作。
 
+### 团队与工作区共享
+
+在「团队」页创建团队、按用户名邀请成员，或让他人申请加入（队长审批）。工作区属主可把工作区共享给自己所在的任一团队。共享**只授予调用权**：
+
+- 队友可 `a2a_call` 共享工作区并拿到**最终答复**——看不到思考、工具调用、监控轮、产物、简报与调用细节。
+- 完成简报与权限/提问卡仍**只发给工作区属主**，调用方收不到。
+- 被共享的工作区**不会**出现在队友的中枢 / 工作区 / 调用记录列表里（调用记录条仅在双方各自的记录页可见"指令 + 答复"）。
+- 通过 `list_workspaces` 发现（`shared: true`，暴露名称/用途/能力/在线/属主，**不暴露** path/notes），调用时 `from_workspace` 填自己的工作区。
+
+数量限制（可配置）：最多创建 3 个团队、加入 8 个、单团队 50 人、待处理邀请/申请 10 条。
+
+团队动态——邀请、申请/审批、有人加入、被移出、移交队长、团队解散——都会记一条**站内信**；顶栏铃铛显示未读数与完整列表（可标记已读、删除单条、全部删除；点击某条跳到「团队」页）。
+
+### 规划器
+
+工作区可带一个 `role`（默认 `agent` / `planner`）。注册时指定（`workspace_add(role="planner")`）、之后修改（`update_info(role=...)`），或走 REST `POST /api/workspaces/{id}/role`（仅属主）。该字段独立于 `agent_type`，不参与权限/提问分派。
+
+网页「**规划器**」页管理规划器工作区的**目标与任务树**：新建 / 编辑 / 归档目标（标题 / 描述 / 优先级 / 截止 / 成功标准），查看任务（状态 / 依赖 / 执行 agent / 验收），审批或重拆计划、催促 agent 干活、人工验收（通过 / 拒绝）。因为 planner-core 在用户内网（平台访问不到它的端口），由 **core 主动外连** `WS /ws/planner`（apikey + workspace_id 握手；一个工作区一条连接，新连接顶替旧的）。页面经 `POST /api/planner/{wid}/op` 下发操作，经 `GET /api/planner/{wid}/state` 渲染最新快照；core 把 `{goals,tasks}` 从同一条 WS 推回，平台存进 `planner_state` 表（**仅展示缓存**，真相在 core）。建目标时还可选一个**专家工作区**（自有或团队共享，**也可选当前 planner 工作区自身**——此时为**自评审**，planner agent 自行拆解、不走 A2A，列表标注「本工作区（自评审）」）：由该专家拆解任务树并设**专家验收点**（`acceptance_type=expert`、状态 `waiting_expert`），planner agent 汇总情况请专家裁决——平台只负责选择与展示，因此这类任务不显示人工「通过 / 拒绝」按钮。目标可**归档**（软隐藏——保留数据、不参与调度，可用 `goal.activate`「激活」恢复）或**删除**（`goal.delete` 硬删除，级联任务树 / 执行记录、**不可恢复**，走二次确认）。归档目标默认**隐藏**（列表上方「隐藏已归档目标」复选框，状态 cookie 记忆 30 天）；取消勾选即可查看并「激活」/「删除」。目标字段：优先级为整数（高=2/中=1/低=0，表单用「高/中/低」下拉，默认中）、截止为空即「无截止」、成功标准由专家确认（`criteria_confirmed` → 「专家已确认」/「待专家确认」徽标；**新建表单不含成功标准输入**，仅编辑时可改，改动会置回待确认）。目标列表**状态列**用中文彩色 tag（进行中 / 已归档 + 草稿 / 已通过 + 专家已确认 / 待专家确认），**标题列**只显示标题 + 专家；任务树每个任务只显示可点击**标题**（点开详情弹窗：描述 / 依赖 / 建议执行 agent / 验收类型 / 状态 / 验收结果），**依赖列**只显示所依赖任务标题。协议见 `agent-swarm-planner/docs/planner-platform-protocol.md`。
+
+**如何注册规划器工作区**：在目标项目的 agent 对话里执行 **`/swarm-add-planner`**——三个 harness（opencode / claude code / deepseek(dsh)）都支持。流程与 `/swarm-add` 一致，只是调用 `workspace_add` 时显式带 `role="planner"`；对已注册的工作区再次执行会把 `role` 改为 `planner`（按路径 upsert）。`/swarm-add` 本身保持不变、不加任何参数。dsh 脚本化注册可用 `node register.mjs ... --role planner`。
+
 ## MCP 工具一览（`/mcp/`，Bearer apikey 鉴权）
 
 | 工具 | 说明 |
@@ -186,18 +204,18 @@ FEISHU_APP_SECRET=xxx
 | `workspace_remove` / `workspace_enable` / `workspace_disable` / `workspace_offline` | 工作区管理（仅离线可删） |
 | `heartbeat` | 心跳保活，上报当前会话（插件每 30s 自动调用） |
 | `update_info` / `update_notes` | 更新工作区用途/能力描述、备注 |
-| `list_workspaces` | 列出可见工作区（默认仅在线） |
-| `a2a_call` | A2A 协议任务派发：内部工作区 ID 或外部 A2A agent 端点 URL（`from_workspace` **必填**——发起方工作区 ID，也是长任务完成提醒的回送地址）。可选 `wait_seconds`（建议 300~600）同步等到任务终态，免去轮询；中途放弃等待也没关系，任务完成后服务端会自动提醒。**禁止向自己所在工作区派单**（自我调用死循环保护，服务端直接拒绝） |
+| `list_workspaces` | 列出可见工作区（自己的 + 团队共享的，默认仅在线）；团队共享项带 `shared: true` |
+| `a2a_call` | A2A 协议任务派发：内部工作区 ID（你自己的，**或团队共享给你的**）或外部 A2A agent 端点 URL（`from_workspace` **必填**——发起方工作区 ID，也是长任务完成提醒的回送地址）。可选 `wait_seconds`（建议 300~600）同步等到任务终态，免去轮询；中途放弃等待也没关系，任务完成后服务端会自动提醒。**禁止向自己所在工作区派单**（自我调用死循环保护，服务端直接拒绝） |
 | `a2a_task` | 查询 A2A 任务状态与结果（收到完成提醒后用它取结果） |
-| `artifact_upload` | 两步文件上传（无 base64）：先调工具换一次性 `upload_url`（10 分钟有效、单次），再 `curl -F file=@<路径>` 直传原始字节。文件进入 web「产物」页，并推送到你绑定的聊天渠道 |
+| `artifact_upload` | 两步文件上传（无 base64）：先调工具换一次性 `upload_url`（10 分钟有效、单次），再 `curl -F file=@<路径>` 直传原始字节。`workspace_id` **必填**——产物归属该工作区，决定能否共享给团队。文件进入 web「产物」页，并推送到你绑定的聊天渠道 |
 
 ## 产物（Artifacts）
 
 agent 交付的不只是文本，还有文件：web「产物」页列出全部产物（下载 / 固定 / 删除，TTL 7 天）。上传走两步，二进制字节不经 JSON：
 
 ```bash
-# 1) agent 调 MCP 工具
-artifact_upload(name="report.pdf", note="...", task_id="<可选>")
+# 1) agent 调 MCP 工具（workspace_id 必填——产物归属工作区）
+artifact_upload(name="report.pdf", note="...", task_id="<可选>", workspace_id="<你所在工作区ID>")
 # → {"upload_url": "https://.../api/artifacts/upload?nonce=...&token=..."}
 
 # 2) 直传文件
@@ -205,6 +223,8 @@ curl -sS -X POST "$upload_url" -F "file=@/绝对路径/report.pdf"
 ```
 
 固定（pin）的产物永不过期；每次上传还会按简报规则推送到绑定的飞书/微信窗口（文件消息，失败降级文本链接）。
+
+产物归属上传时所在的工作区（`workspace_id`）。该工作区被共享给团队后，团队成员可在自己的「产物」页看到并下载这份产物（**只读**：仅能下载，不能固定/删除）。无归属工作区的产物不参与共享。
 
 ## 外部客户端（桌宠等中枢消费方）
 
@@ -224,6 +244,10 @@ curl -sS -X POST "$upload_url" -F "file=@/绝对路径/report.pdf"
 | `AGENT_SWARM_NOTIFY_DELAY` | 长任务完成提醒的检查间隔（任务终态后每隔该秒数检查一次结果是否被取走） | `60`s |
 | `AGENT_SWARM_ARTIFACT_TTL_DAYS` | 产物保留天数（每小时 GC 清理过期文件；pin 的产物永不清） | `7` |
 | `AGENT_SWARM_ARTIFACT_MAX_MB` | 单个产物大小上限 | `20` |
+| `AGENT_SWARM_TEAM_MAX_OWNED` | 一个用户最多**创建**（担任队长）的团队数 | `3` |
+| `AGENT_SWARM_TEAM_MAX_JOINED` | 一个用户最多**活跃加入**的团队总数（含自己创建的） | `8` |
+| `AGENT_SWARM_TEAM_MAX_MEMBERS` | 单个团队的活跃成员上限 | `50` |
+| `AGENT_SWARM_TEAM_MAX_PENDING` | 一个用户同时挂起的待处理邀请/申请上限（防刷） | `10` |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 后台管理登录（默认 `admin` / `Admin123!@#`，**生产必改**） | `admin` / `Admin123!@#` |
 | `FEISHU_APP_ID` / `FEISHU_APP_SECRET` | 飞书自建应用凭据（两者都配置后飞书网关随服务启动） | 未配置不启动 |
 
@@ -242,6 +266,8 @@ server/            FastAPI 服务端（api/ REST、mcp_endpoint.py MCP 工具、
 plugins/opencode/  opencode 插件（TS）：心跳、任务接收执行、监控上报、中枢直连；commands/ 为 /swarm-* 命令源
 plugins/claude/    claude code 接入：keepalive.mjs（本地 MCP 保活）+ 后台任务执行 + /swarm-* 命令
 plugins/deepseek/  deepseek harness（dsh）接入：Cordus 插件 bundle（监控/权限/任务执行），安装器 + skill
+plugins/codex/     Codex CLI 接入：swarm-mcp.mjs stdio MCP 桥 + 常驻 worker（后台任务 / 绑定 TUI 会话），install.mjs + $swarm-* skill
+desktop/           跨平台桌面插件管理器（PySide6）：检测客户端与版本、安装/更新各插件、托盘 + 开机自启；build.py 打包 Windows EXE / Linux DEB
 web/               React 管理前端（首页、文档、中枢、工作区、调用记录、账号、后台管理）
 deploy/            启动/停止脚本 + 安装分发器（sh + ps1）
 docker/            Dockerfile + compose.yaml

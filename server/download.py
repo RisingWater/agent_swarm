@@ -4,10 +4,12 @@
 - GET /download/install.ps1    Windows 一键安装脚本（PowerShell 5.1+，同上注入 server 地址）
 """
 from pathlib import Path
+import tarfile
 
 from starlette.requests import Request
-from starlette.responses import FileResponse, PlainTextResponse, Response
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
+from server.plugin_release import archive_manifest
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # 插件包查找顺序：本机开发包（data/，start.sh 打包）→ Docker 镜像内置包（/app/plugin-dist/，
@@ -18,6 +20,9 @@ PLUGIN_TGZ_CANDIDATES = [
 ]
 INSTALL_SH = PROJECT_ROOT / "deploy" / "install.sh"
 INSTALL_PS1 = PROJECT_ROOT / "deploy" / "install.ps1"
+# 规划核心服务（planner）一键安装脚本：克隆 agent_swarm_planner 到 ~/.agent_swarm/ 并安装
+PLANNER_INSTALL_SH = PROJECT_ROOT / "deploy" / "planner-install.sh"
+PLANNER_INSTALL_PS1 = PROJECT_ROOT / "deploy" / "planner-install.ps1"
 
 
 def _plugin_tgz() -> Path | None:
@@ -36,6 +41,32 @@ async def plugin_tarball(request: Request) -> FileResponse:
         media_type="application/gzip",
         filename="agent-swarm-plugin.tar.gz",
     )
+
+
+def plugin_manifest(request: Request) -> Response:
+    tgz = _plugin_tgz()
+    if tgz is None:
+        return PlainTextResponse("plugin package not found", 404)
+    try:
+        return JSONResponse(archive_manifest(tgz), headers={"Cache-Control": "no-cache"})
+    except (OSError, tarfile.TarError):
+        return PlainTextResponse("plugin package unavailable", 503)
+
+
+def plugin_manager(request: Request) -> Response:
+    platform = request.path_params["platform"]
+    names = {
+        "windows": "AgentSwarmManager-windows-x64-setup.exe",
+        "linux": "AgentSwarmManager-linux-x64.deb",
+    }
+    if platform not in names:
+        return PlainTextResponse("platform not supported", 404)
+    name = names[platform]
+    local = PROJECT_ROOT / "data" / name
+    if local.is_file():
+        media_type = "application/vnd.debian.binary-package" if platform == "linux" else "application/octet-stream"
+        return FileResponse(local, filename=name, media_type=media_type)
+    return RedirectResponse(f"https://github.com/RisingWater/agent_swarm/releases/latest/download/{name}")
 
 
 def _server_base(request: Request) -> str:
@@ -74,8 +105,34 @@ def _guess_base(request: Request) -> str:
     return f"{scheme}://{host}"
 
 
+def _render_script(path: Path, request: Request) -> str | None:
+    """读脚本并把 __SERVER_URL__ 替换为本次请求推断的平台地址。"""
+    if not path.exists():
+        return None
+    text = path.read_text(encoding="utf-8-sig")  # 容忍意外 BOM（irm|iex 场景不能带 BOM）
+    return text.replace("__SERVER_URL__", _server_base(request).rstrip("/"))
+
+
+async def planner_installer(request: Request) -> PlainTextResponse:
+    text = _render_script(PLANNER_INSTALL_SH, request)
+    if text is None:
+        return PlainTextResponse("planner-install.sh not found", 404)
+    return PlainTextResponse(text, media_type="application/x-sh")
+
+
+async def planner_installer_ps1(request: Request) -> Response:
+    text = _render_script(PLANNER_INSTALL_PS1, request)
+    if text is None:
+        return PlainTextResponse("planner-install.ps1 not found", 404)
+    return Response(content=text.encode("utf-8"), media_type="text/plain; charset=utf-8")
+
+
 routes = [
     Route("/download/plugin.tar.gz", plugin_tarball, methods=["GET"]),
+    Route("/download/plugin-manifest.json", plugin_manifest, methods=["GET"]),
+    Route("/download/plugin-manager/{platform}", plugin_manager, methods=["GET"]),
     Route("/download/install.sh", installer, methods=["GET"]),
     Route("/download/install.ps1", installer_ps1, methods=["GET"]),
+    Route("/download/planner-install.sh", planner_installer, methods=["GET"]),
+    Route("/download/planner-install.ps1", planner_installer_ps1, methods=["GET"]),
 ]

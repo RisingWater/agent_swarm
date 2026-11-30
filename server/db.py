@@ -1,4 +1,5 @@
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import event
@@ -64,6 +65,9 @@ def _migrate() -> None:
             con.execute("ALTER TABLE workspaces ADD COLUMN agent_type TEXT DEFAULT ''")
         if "session_title" not in ws_cols:
             con.execute("ALTER TABLE workspaces ADD COLUMN session_title TEXT DEFAULT ''")
+        # 工作区角色（2026-10-02）：agent（默认）/ planner（规划器只读页用）
+        if "role" not in ws_cols:
+            con.execute("ALTER TABLE workspaces ADD COLUMN role TEXT DEFAULT 'agent'")
         # 内容加密列（server/crypto.py；ENC_KEY 未配置时始终为 NULL）
         for c in ("purpose_enc", "notes_enc", "session_title_enc"):
             if c not in ws_cols:
@@ -84,11 +88,55 @@ def _migrate() -> None:
             task_cols = {r[1] for r in con.execute("PRAGMA table_info(a2a_tasks)")}
             if "from_workspace_id" not in task_cols:
                 con.execute("ALTER TABLE a2a_tasks ADD COLUMN from_workspace_id TEXT DEFAULT ''")
+            if "from_user_id" not in task_cols:
+                con.execute("ALTER TABLE a2a_tasks ADD COLUMN from_user_id TEXT DEFAULT ''")
             if "user_id" not in task_cols:
                 con.execute("ALTER TABLE a2a_tasks ADD COLUMN user_id TEXT DEFAULT ''")
             for c in ("message_enc", "artifact_enc", "error_enc"):
                 if c not in task_cols:
                     con.execute(f"ALTER TABLE a2a_tasks ADD COLUMN {c} TEXT")
+        # 团队功能（2026-10-01）：teams/team_members 历史表加列；team_workspaces 新表由 create_all 建
+        if "teams" in {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+            team_cols = {r[1] for r in con.execute("PRAGMA table_info(teams)")}
+            if "join_policy" not in team_cols:
+                con.execute("ALTER TABLE teams ADD COLUMN join_policy TEXT DEFAULT 'approval'")
+            if "description" not in team_cols:
+                con.execute("ALTER TABLE teams ADD COLUMN description TEXT")
+        if "team_members" in {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+            tm_cols = {r[1] for r in con.execute("PRAGMA table_info(team_members)")}
+            if "status" not in tm_cols:
+                con.execute("ALTER TABLE team_members ADD COLUMN status TEXT DEFAULT 'pending'")
+                # 历史成员一律视为正式成员（迁移先于任何新写入）
+                con.execute("UPDATE team_members SET status = 'active'")
+            if "kind" not in tm_cols:
+                con.execute("ALTER TABLE team_members ADD COLUMN kind TEXT DEFAULT 'invite'")
+            if "initiated_by" not in tm_cols:
+                con.execute("ALTER TABLE team_members ADD COLUMN initiated_by TEXT DEFAULT ''")
+            if "created_at" not in tm_cols:
+                con.execute("ALTER TABLE team_members ADD COLUMN created_at TEXT")
+                con.execute("UPDATE team_members SET created_at = ? WHERE created_at IS NULL",
+                            (datetime.now(timezone.utc).replace(tzinfo=None).isoformat(sep=" "),))
+        # 规划器状态快照缓存表（2026-10-03，/ws/planner 推回；IF NOT EXISTS 幂等。
+        # create_all 也会建，这里显式补一份，老库/半新库都稳）
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS planner_state ("
+            " workspace_id TEXT PRIMARY KEY,"
+            " payload TEXT DEFAULT '{}',"
+            " updated_at TEXT"
+            ")"
+        )
+        # 产物归属工作区回填（2026-10-01）：历史产物 workspace_id 为空但有关联任务时，
+        # 用任务执行方工作区补上（之后才能按"工作区是否共享"判断产物可共享性）
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "artifacts" in tables and "a2a_tasks" in tables:
+            art_cols = {r[1] for r in con.execute("PRAGMA table_info(artifacts)")}
+            if "workspace_id" in art_cols:
+                con.execute(
+                    "UPDATE artifacts SET workspace_id = ("
+                    "  SELECT t.workspace_id FROM a2a_tasks t"
+                    "  WHERE t.id = artifacts.task_id AND t.workspace_id != ''"
+                    ") WHERE (workspace_id IS NULL OR workspace_id = '') AND task_id != ''"
+                )
         # 旧用户没有明文（哈希不可逆）：补发新 key，旧 key 立即失效
         from server import models
 

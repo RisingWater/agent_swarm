@@ -1,4 +1,5 @@
 /** agent_swarm 管理端 API 客户端 */
+import { tGlobal } from "./i18n"
 
 const BASE = import.meta.env.VITE_API_BASE ?? ""
 
@@ -16,10 +17,10 @@ async function request(path: string, options: RequestInit = {}) {
     localStorage.removeItem("swarm_token")
     localStorage.removeItem("swarm_user")
     window.location.hash = "#/login"
-    throw new Error("登录已过期，请重新登录")
+    throw new Error(tGlobal("登录已过期，请重新登录", "Session expired, please log in again"))
   }
   const body = await rsp.json().catch(() => ({}))
-  if (!rsp.ok) throw new Error(body.detail ?? `请求失败 (${rsp.status})`)
+  if (!rsp.ok) throw new Error(body.detail ?? tGlobal(`请求失败 (${rsp.status})`, `Request failed (${rsp.status})`))
   return body
 }
 
@@ -38,6 +39,8 @@ export interface Workspace {
   notes: string | null
   status: "online" | "offline" | "disabled"
   agent_type: string | null
+  /** 工作区角色：agent（普通）/ planner（规划器） */
+  role: string
   owner: { id: string; username: string } | null
   last_heartbeat: string | null
   session_id: string | null
@@ -47,6 +50,20 @@ export interface Workspace {
 
 /** 安装命令用：当前页面 origin（vite dev 时代理到后端，生产同域） */
 export const pageOrigin = window.location.origin
+
+/** 团队共享给我的工作区（只读：不能启用/禁用/删除/再共享） */
+export interface SharedWorkspace {
+  id: string
+  name: string
+  purpose: string
+  capabilities: string | null
+  agent_type: string | null
+  status: "online" | "offline" | "disabled"
+  role?: string
+  owner: { id: string; username: string } | null
+  teams: string[]
+  last_heartbeat: string | null
+}
 
 /** A2A 任务（调用记录页 / a2a_call 历史） */
 export interface WorkspaceCall {
@@ -63,6 +80,105 @@ export interface WorkspaceCall {
   done_at: string | null
 }
 
+// ────────────── 团队 ──────────────
+
+export interface TeamSummary {
+  id: string
+  name: string
+  join_policy: "approval" | "open" | "closed"
+  description: string
+  leader: { id: string; username: string }
+  is_leader: boolean
+  member_count: number
+  pending_count: number
+  workspace_count: number
+  created_at: string
+}
+
+export interface TeamMemberInfo {
+  user_id: string
+  username: string
+  status: "pending" | "active"
+  kind: "invite" | "request"
+  initiated_by: string
+  created_at: string | null
+}
+
+export interface TeamDetail extends TeamSummary {
+  members: TeamMemberInfo[]
+  workspaces: { workspace_id: string; name: string; owner?: string; shared_by: string }[]
+}
+
+export interface TeamInvitations {
+  invites: { team: { id: string; name: string }; invited_by: { id: string; username: string }; created_at: string | null }[]
+  requests: { team: { id: string; name: string }; user: { id: string; username: string }; created_at: string | null }[]
+}
+
+export interface DiscoveredTeam {
+  id: string
+  name: string
+  join_policy: "approval" | "open" | "closed"
+  description: string
+  leader: { id: string; username: string }
+  member_count: number
+}
+
+// ────────────── 规划器（planner-core 推回的目标 + 任务树快照） ──────────────
+
+export interface PlannerGoal {
+  id: string
+  title: string
+  description?: string
+  status?: string
+  /** 拆解审批状态：draft（已拆解待审批）/ approved（已通过）。缺失按 draft 处理 */
+  plan_status?: string
+  /** 专家工作区（有专家时任务树由专家拆解、含专家验收点） */
+  expert_workspace_id?: string
+  expert_name?: string
+  /** 优先级：高=2 / 中=1 / 低=0（core 约定） */
+  priority?: number | string
+  deadline?: string
+  success_criteria?: string
+  /** 成功标准是否经专家确认：1=已确认 / 0=待确认 */
+  criteria_confirmed?: number
+  progress?: { done: number; total: number }
+}
+
+export interface PlannerTask {
+  id: string
+  goal_id?: string
+  title: string
+  /** 任务描述（core 如有推送则展示） */
+  description?: string
+  status?: string
+  depends_on?: string[]
+  /** 建议执行 agent（core 如有推送则展示） */
+  suggested_agent?: string
+  /** 实际执行 agent */
+  assigned_agent?: string
+  acceptance_type?: string
+  acceptance_result?: string
+  updated_at?: string
+}
+
+export interface PlannerState {
+  workspace_id: string
+  online: boolean
+  updated_at: string | null
+  goals: PlannerGoal[]
+  tasks: PlannerTask[]
+}
+
+export interface PlannerOp {
+  op_id: string
+  op: string
+  payload: Record<string, unknown>
+  ok: boolean | null
+  error: string
+  created_at: string
+  done_at: string | null
+}
+
 export interface Artifact {
   id: string
   name: string
@@ -71,11 +187,27 @@ export interface Artifact {
   note: string
   task_id: string
   workspace_id: string
+  workspace_name?: string
+  owner?: string
+  shared?: boolean
   pinned: boolean
   created_at: string
   expires_at: string
   remain_days: number
   download_url: string
+}
+
+/** 站内信 */
+export interface Notification {
+  id: string
+  kind: string
+  title: string
+  body: string
+  team_id: string
+  team_name: string
+  actor: { id: string; username: string } | null
+  read: boolean
+  created_at: string
 }
 
 export const api = {
@@ -86,7 +218,7 @@ export const api = {
       body: JSON.stringify({ username, password }),
     })
     const body = await rsp.json()
-    if (!rsp.ok) throw new Error(body.detail ?? "注册失败")
+    if (!rsp.ok) throw new Error(body.detail ?? tGlobal("注册失败", "Registration failed"))
     return body as { user: User; api_key: string; token: string }
   },
 
@@ -97,7 +229,7 @@ export const api = {
       body: JSON.stringify({ username, password }),
     })
     const body = await rsp.json()
-    if (!rsp.ok) throw new Error(body.detail ?? "登录失败")
+    if (!rsp.ok) throw new Error(body.detail ?? tGlobal("登录失败", "Login failed"))
     return body as { token: string; user: User }
   },
 
@@ -112,13 +244,67 @@ export const api = {
   resetApiKey: () => request("/api/me/apikey/reset", { method: "POST" }) as Promise<{ api_key: string }>,
 
   workspaces: () => request("/api/workspaces") as Promise<Workspace[]>,
+  sharedWorkspaces: () => request("/api/workspaces/shared") as Promise<{ workspaces: SharedWorkspace[] }>,
   disableWorkspace: (id: string) => request(`/api/workspaces/${id}/disable`, { method: "POST" }),
   enableWorkspace: (id: string) => request(`/api/workspaces/${id}/enable`, { method: "POST" }),
   deleteWorkspace: (id: string) => request(`/api/workspaces/${id}`, { method: "DELETE" }),
+  /** 设置工作区角色（agent / planner），仅属主 */
+  setWorkspaceRole: (id: string, role: string) =>
+    request(`/api/workspaces/${encodeURIComponent(id)}/role`, {
+      method: "POST", body: JSON.stringify({ role }),
+    }) as Promise<{ ok: boolean; role: string }>,
 
   calls: (workspaceId = "") =>
     request(`/api/calls${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`) as Promise<WorkspaceCall[]>,
   deleteCall: (id: string) => request(`/api/calls/${id}`, { method: "DELETE" }),
+
+  // 团队
+  teams: () => request("/api/teams") as Promise<{ teams: TeamSummary[] }>,
+  createTeam: (body: { name: string; join_policy?: string; description?: string }) =>
+    request("/api/teams", { method: "POST", body: JSON.stringify(body) }) as Promise<TeamSummary>,
+  teamDetail: (id: string) => request(`/api/teams/${encodeURIComponent(id)}`) as Promise<TeamDetail>,
+  updateTeam: (id: string, patch: { name?: string; join_policy?: string; description?: string }) =>
+    request(`/api/teams/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }) as Promise<TeamSummary>,
+  deleteTeam: (id: string) => request(`/api/teams/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  discoverTeams: (q = "") =>
+    request(`/api/teams/discover?q=${encodeURIComponent(q)}`) as Promise<{ teams: DiscoveredTeam[] }>,
+  teamInvitations: () => request("/api/teams/invitations") as Promise<TeamInvitations>,
+  inviteMember: (id: string, username: string) =>
+    request(`/api/teams/${encodeURIComponent(id)}/members/invite`, {
+      method: "POST", body: JSON.stringify({ username }),
+    }) as Promise<{ ok: boolean }>,
+  joinTeam: (id: string) =>
+    request(`/api/teams/${encodeURIComponent(id)}/join`, { method: "POST", body: "{}" }) as Promise<{ ok: boolean; status: string }>,
+  decideMembership: (id: string, userId: string, action: "accept" | "reject") =>
+    request(`/api/teams/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}/decision`, {
+      method: "POST", body: JSON.stringify({ action }),
+    }) as Promise<{ ok: boolean }>,
+  removeMember: (id: string, userId: string) =>
+    request(`/api/teams/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`, { method: "DELETE" }) as Promise<{ ok: boolean }>,
+  leaveTeam: (id: string) =>
+    request(`/api/teams/${encodeURIComponent(id)}/leave`, { method: "POST", body: "{}" }) as Promise<{ ok: boolean }>,
+  transferLeadership: (id: string, userId: string) =>
+    request(`/api/teams/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}/transfer`, {
+      method: "POST", body: "{}",
+    }) as Promise<{ ok: boolean }>,
+
+  // 工作区共享（调用权）
+  workspaceShares: (id: string) =>
+    request(`/api/workspaces/${encodeURIComponent(id)}/shares`) as Promise<{ teams: { team_id: string; name: string }[] }>,
+  setWorkspaceShares: (id: string, teamIds: string[]) =>
+    request(`/api/workspaces/${encodeURIComponent(id)}/shares`, {
+      method: "PUT", body: JSON.stringify({ team_ids: teamIds }),
+    }) as Promise<{ ok: boolean; team_ids: string[] }>,
+
+  // 规划器控制通道（planner-core 经 /ws/planner 推快照；操作经 REST 下发）
+  plannerState: (workspaceId: string) =>
+    request(`/api/planner/${encodeURIComponent(workspaceId)}/state`) as Promise<PlannerState>,
+  plannerOp: (workspaceId: string, op: string, payload: Record<string, unknown> = {}) =>
+    request(`/api/planner/${encodeURIComponent(workspaceId)}/op`, {
+      method: "POST", body: JSON.stringify({ op, payload }),
+    }) as Promise<{ op_id: string; op: string }>,
+  plannerOps: (workspaceId: string) =>
+    request(`/api/planner/${encodeURIComponent(workspaceId)}/ops`) as Promise<{ ops: PlannerOp[] }>,
 
   artifacts: () => request("/api/artifacts") as Promise<Artifact[]>,
   pinArtifact: (id: string, pinned: boolean) =>
@@ -138,6 +324,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ task_id: taskId, ...payload }),
     }) as Promise<{ ok: boolean; status: string }>,
+
+  /** web 中枢：中断进行中的任务（调用记录 abort） */
+  cancelTask: (workspaceId: string, taskId: string) =>
+    request(`/api/nexus/${workspaceId}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ task_id: taskId }),
+    }) as Promise<{ ok: boolean; status: string; error?: string }>,
 
   /** 清空工作区任务历史（事件+任务记录） */
   clearWorkspaceHistory: (workspaceId: string) =>
@@ -164,6 +357,19 @@ export const api = {
   /** 解绑飞书账号（清绑定与窗口工作区选择，飞书端会收到通知） */
   unbindChatAccount: (openId: string) =>
     request(`/api/chat-binds/${encodeURIComponent(openId)}`, { method: "DELETE" }) as Promise<{ ok: boolean }>,
+
+  // 站内信
+  notifications: (unreadOnly = false) =>
+    request(`/api/notifications${unreadOnly ? "?unread_only=true" : ""}`) as Promise<{ notifications: Notification[] }>,
+  notificationUnreadCount: () => request("/api/notifications/unread_count") as Promise<{ count: number }>,
+  markNotificationRead: (id: string) =>
+    request(`/api/notifications/${encodeURIComponent(id)}/read`, { method: "POST", body: "{}" }) as Promise<{ ok: boolean }>,
+  markAllNotificationsRead: () =>
+    request("/api/notifications/read_all", { method: "POST", body: "{}" }) as Promise<{ ok: boolean; count: number }>,
+  deleteNotification: (id: string) =>
+    request(`/api/notifications/${encodeURIComponent(id)}`, { method: "DELETE" }) as Promise<{ ok: boolean }>,
+  deleteAllNotifications: () =>
+    request("/api/notifications", { method: "DELETE" }) as Promise<{ ok: boolean; count: number }>,
 
   /** 微信 ClawBot：申请登录二维码 */
   weixinLoginStart: () =>
@@ -309,9 +515,9 @@ async function adminRequest(path: string, options: RequestInit = {}) {
   const body = await rsp.json().catch(() => ({}))
   if (rsp.status === 401) {
     localStorage.removeItem("swarm_admin_token")
-    throw new Error(body.detail ?? "登录已过期，请重新登录")
+    throw new Error(body.detail ?? tGlobal("登录已过期，请重新登录", "Session expired, please log in again"))
   }
-  if (!rsp.ok) throw new Error(body.detail ?? `请求失败 (${rsp.status})`)
+  if (!rsp.ok) throw new Error(body.detail ?? tGlobal(`请求失败 (${rsp.status})`, `Request failed (${rsp.status})`))
   return body
 }
 
@@ -323,7 +529,7 @@ export const adminApi = {
       body: JSON.stringify({ username, password }),
     })
     const body = await rsp.json()
-    if (!rsp.ok) throw new Error(body.detail ?? "登录失败")
+    if (!rsp.ok) throw new Error(body.detail ?? tGlobal("登录失败", "Login failed"))
     localStorage.setItem("swarm_admin_token", body.token)
     return body as { token: string }
   },
@@ -339,5 +545,29 @@ export const adminApi = {
   calls: (workspaceId = "") =>
     adminRequest(`/api/admin/calls${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`) as Promise<{
       calls: AdminCall[]
+    }>,
+  installers: () => adminRequest("/api/admin/installers") as Promise<{
+    installers: { platform: string; filename: string; exists: boolean; size: number; updated_at: string | null }[]
+  }>,
+  uploadInstaller: (platform: string, file: File) => {
+    // multipart 上传：不能让 adminRequest 的默认 Content-Type(JSON) 进来，单独 fetch
+    const token = localStorage.getItem("swarm_admin_token") ?? ""
+    return fetch(`${BASE}/api/admin/installers/${encodeURIComponent(platform)}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: (() => {
+        const fd = new FormData()
+        fd.append("file", file)
+        return fd
+      })(),
+    }).then(async (rsp) => {
+      const body = await rsp.json().catch(() => ({}))
+      if (!rsp.ok) throw new Error(body.detail ?? tGlobal("上传失败", "Upload failed"))
+      return body as { ok: boolean; size: number }
+    })
+  },
+  deleteInstaller: (platform: string) =>
+    adminRequest(`/api/admin/installers/${encodeURIComponent(platform)}`, { method: "DELETE" }) as Promise<{
+      ok: boolean
     }>,
 }

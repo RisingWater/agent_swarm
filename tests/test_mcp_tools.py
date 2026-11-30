@@ -104,6 +104,45 @@ def test_workspace_add_update_remove(as_user):
     assert mcp_endpoint.workspace_remove(workspace_id=r3["workspace_id"])["ok"] is True
 
 
+def test_codex_registration_waits_for_worker_and_preserves_disabled_status(as_user):
+    path = "/tmp/codex-workspace"
+    result = mcp_endpoint.workspace_add(path=path, agent_type="codex")
+    wid = result["workspace_id"]
+    assert result["status"] == "offline"
+    assert mcp_endpoint.workspace_add(path=path)["workspace_id"] == wid
+    assert mcp_endpoint.heartbeat(workspace_id=wid, agent_type="codex")["ok"]
+    assert next(w for w in mcp_endpoint.list_workspaces()["workspaces"] if w["workspace_id"] == wid)["agent_type"] == "codex"
+    mcp_endpoint.workspace_disable(workspace_id=wid)
+    assert mcp_endpoint.workspace_add(path=path, agent_type="codex")["status"] == "disabled"
+    mcp_endpoint.workspace_remove(workspace_id=wid)
+
+
+def test_codex_takeover_preserves_id_role_and_notes(as_user, monkeypatch):
+    from server import nexus_a2a
+
+    path = "/tmp/codex-takeover"
+    wid = mcp_endpoint.workspace_add(path=path, name="Custom workspace", role="planner")["workspace_id"]
+    mcp_endpoint.update_notes(workspace_id=wid, notes="keep this")
+    mcp_endpoint.heartbeat(workspace_id=wid, agent_type="claude", session_id="old", session_title="Old session")
+    monkeypatch.setattr(nexus_a2a, "ws_online", lambda workspace_id: workspace_id == wid)
+    with pytest.raises(ValueError, match="disconnect"):
+        mcp_endpoint.workspace_add(path=path, agent_type="codex")
+    assert not mcp_endpoint.heartbeat(workspace_id=wid, agent_type="codex")["ok"]
+    monkeypatch.setattr(nexus_a2a, "ws_online", lambda workspace_id: False)
+    switched = mcp_endpoint.workspace_add(path=path, agent_type="codex")
+    assert (switched["workspace_id"], switched["role"], switched["status"]) == (wid, "planner", "offline")
+    assert switched["name"] == "Custom workspace"
+    assert not mcp_endpoint.heartbeat(workspace_id=wid, agent_type="claude")["ok"]
+    with Session(engine) as session:
+        row = session.get(models.Workspace, wid)
+        assert row.agent_type == "codex"
+        assert row.session_id is None and row.session_title is None and row.session_title_enc is None
+        assert row.last_heartbeat is None
+    listed = mcp_endpoint.list_workspaces(include_offline=True)["workspaces"]
+    assert next(w for w in listed if w["workspace_id"] == wid)["notes"] == "keep this"
+    mcp_endpoint.workspace_remove(workspace_id=wid)
+
+
 def test_enable_disable_offline_cycle(as_user, ws):
     assert mcp_endpoint.workspace_disable(workspace_id=ws.id)["status"] == "disabled"
     # disabled 状态心跳不复活（AGENTS.md 事实）
@@ -296,11 +335,13 @@ def test_a2a_task_timeout_marks_failed(as_user, ws):
 # ---------------------------------------------------------------- artifact_upload
 
 def test_artifact_upload_signs_one_time_url(as_user, ws):
-    r = mcp_endpoint.artifact_upload(name="report.pdf", note="周报", task_id="t-owner")
+    r = mcp_endpoint.artifact_upload(name="report.pdf", note="周报", task_id="t-owner", workspace_id=ws.id)
     # 测试环境没有请求中间件，base_url 为空 → 相对路径；生产环境为绝对 URL。
     # 两种形态都要带一次性凭证参数。
     url = r["upload_url"]
     assert "nonce=" in url and "token=" in url and "name=report.pdf" in url
+    assert f"workspace_id={ws.id}" in url          # 归属工作区写进上传 URL
+    assert r["workspace_id"] == ws.id
     assert r["expires_in_seconds"] == 600
     # 凭证可被校验（一次性语义由上传端点负责，这里只验签名链路）
     from urllib.parse import urlparse, parse_qs
@@ -311,12 +352,18 @@ def test_artifact_upload_signs_one_time_url(as_user, ws):
     assert not art.verify_upload_token("u-test", q["nonce"][0], q["token"][0])  # 第二次 = 已用
     # 无效名
     with pytest.raises(ValueError, match="name is required"):
-        mcp_endpoint.artifact_upload(name="  ")
+        mcp_endpoint.artifact_upload(name="  ", workspace_id=ws.id)
+    # 归属工作区必填（schema required，这里测业务层兜底）
+    with pytest.raises(ValueError, match="workspace_id is required"):
+        mcp_endpoint.artifact_upload(name="a.txt", workspace_id="")
+    # 归属工作区必须属于自己
+    with pytest.raises(ValueError, match="not owned by you"):
+        mcp_endpoint.artifact_upload(name="a.txt", workspace_id="w-evil-ws")
 
 
 def test_artifact_upload_task_ownership(as_user, ws):
     with pytest.raises(ValueError, match="not found or not yours"):
-        mcp_endpoint.artifact_upload(name="a.txt", task_id="t-not-mine")
+        mcp_endpoint.artifact_upload(name="a.txt", task_id="t-not-mine", workspace_id=ws.id)
 
 
 # ---------------------------------------------------------------- 未鉴权兜底

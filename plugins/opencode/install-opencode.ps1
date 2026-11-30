@@ -69,6 +69,18 @@ if (-not (Test-Path (Join-Path $Src "package.json"))) {
 # 探测 opencode 版本：major >= 2 用 V2 插件（全新插件 API），否则 V1（老 API）
 $ocVer = ""
 try { $ocVer = (& opencode --version 2>$null | Select-Object -First 1) } catch {}
+# 回退：opencode Desktop（Electron 版）不把 CLI 放进 PATH——其内置 CLI 在
+# %APPDATA%\ai.opencode.desktop\cli\<版本>\opencode-cli.exe（带版本号子目录）。
+# PATH 探测失败时找它拿版本，避免桌面版用户被误判成 V1。
+if (-not $ocVer) {
+    $ocCli = Get-ChildItem (Join-Path $env:APPDATA "ai.opencode.desktop\cli") -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | Get-ChildItem -Filter "opencode-cli.exe" -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty FullName
+    if ($ocCli) {
+        try { $ocVer = (& $ocCli --version 2>$null | Select-Object -First 1) } catch {}
+        Write-Host "==> [opencode] PATH 无 opencode，使用 Desktop 内置 CLI: $ocCli"
+    }
+}
 $ocMajor = 0
 if ("$ocVer" -match '(\d+)') { $ocMajor = [int]$Matches[1] }
 if ($ocMajor -ge 2) { $OcMode = "v2" } else { $OcMode = "v1" }
@@ -301,6 +313,8 @@ New-Item -ItemType Directory -Force -Path $cmdDir | Out-Null
 
 Copy-Item (Join-Path $Src "commands\swarm-add.md") (Join-Path $cmdDir "swarm-add.md") -Force
 Write-Host "==> 已安装 /swarm-add 命令"
+Copy-Item (Join-Path $Src "commands\swarm-add-planner.md") (Join-Path $cmdDir "swarm-add-planner.md") -Force
+Write-Host "==> 已安装 /swarm-add-planner 命令（注册规划器工作区）"
 
 # 6. 清理已废弃的 md 命令（/swarm-* 其余为 TUI 原生命令，见 src/tui.ts；swarm-register 已废弃）
 foreach ($old in @("swarm-note", "swarm-desc", "swarm-resummarize", "swarm_register", "swarm",

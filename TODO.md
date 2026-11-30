@@ -1,7 +1,8 @@
 # agent_swarm 开发进度 TODO
 
-> 更新时间: 2026-10-01 · Linux 开发机（/mnt/disk_nvme1/workdir/agent_swarm，workspace ID HQDCqedTfoHWKfaSxSJoKg；线上服务 10.17.17.19:8700 容器 agent-swarm）
+> 更新时间: 2026-11-27 · Linux 开发机（/mnt/disk_nvme1/workdir/agent_swarm，workspace ID HQDCqedTfoHWKfaSxSJoKg；线上服务 10.17.17.19:8700 容器 agent-swarm）
 
+> **2026-11-26/27：Codex 接入 + 桌面插件管理器批次**——plugins/codex（MCP 桥 + 常驻 worker，接单绑定 TUI 会话）、桌面管理器（PySide6：检测客户端/版本，装/更新各插件，托盘+自启）、admin「安装包」上传（本地优先分发，回退 GitHub）、macOS 移除、deb 依赖修正（libglib2.0-0t64）、Linux GUI 探测 nvm（登录 shell which）。详见 git log c974918..66fa5f8
 > **2026-09-28：重建镜像全员离线事故（sqlmodel 0.0.45+ 拒绝 naive datetime，已锁 `<0.0.45` 修复）**，详见架构演进史末条与高优先级待办（锁文件 / aware 迁移）
 
 > **2026-09-25：桌宠（dsh-pet）对接批次落地——双鉴权（hello apikey/reply 等 5 端点）、派发链路可靠化（密文读回+ack 门控 working）、插件接单即 ack、WS 通配订阅 "*"；测试从零建起 26 例**，详见架构演进史 09-25 条
@@ -41,6 +42,7 @@
 - **2026-09-25 桌宠（dsh-pet）对接批次：双鉴权 + 派发可靠化 + 通配订阅（agent 互调派单驱动，docs/desktop-client-nexus-integration.md）**：① **双鉴权**——WS `/ws/nexus` hello 支持 apikey（与 token 二选一，`_auth_apikey` 复用，长效免 24h 重登录）；新增 `_require_user_http`（JWT 或 apikey 任一）切换 reply/history/rounds 三端点；`GET /api/workspaces`、`/api/calls` 列表+删除同款换 `get_user_either`（workspaces:56 曾漏换被桌宠实测 401 抓到）。② **派发链路可靠化**——`dispatch_queued_for` 两连修：密文任务解密读回（**ENC_KEY 下读明文列派空指令**，插件 "text required" 拒单无痕、任务卡 working 的根因，nmj9ZdVL 事故）；顺序反转为**发送+ack（30s）成功才置 working**，发送失败/拒单/无 ack 一律回退 queued 等重试，死连接剔除，补 accepted/rejected/no-ack 日志（fY8LWdS2 超时无 agent 领取的另一半根因）。③ **插件接单即回 ack**（V1/V2 `onTask` 加 `onAccepted` 回调，nexus_a2a.ts 幂等 ack）——前台长任务不再拖满服务端 30s（V2 prompt 整轮才 resolve 的历史包袱）。④ **WS subscribe 通配 `"*"`**——订阅本用户全部工作区（`all_subscribers` 注册表 + `WebConn.all_workspaces`），`_push_web` 推送时逐事件 `_owns` 属主过滤（2026-09-18 跨用户泄漏教训必须保留）；**通配不做 history 回放**（回执 note 提示，历史走 REST）；与飞书/微信「属主全局」简报语义对齐（IM 是 internal_listeners 进程内广播 + 查库按属主收件，web 是按 wid 定向，桌宠现在两全）。⑤ **测试从零建起**：tests/ 26 例（MCP 12 工具全覆盖+四 annotation hint 校验、派发回归、双鉴权四态、通配隔离），夹具 session 级共享。**待办残留**：插件重装+重启 opencode 后验接单即 ack E2E；web 前端 `subscribed` 回执要兼容 `workspace_id:"*"`（现 web 只订单个 wid，不影响但留意）
 - **2026-09-28 重建镜像全员离线事故 + sqlmodel 锁版本（用户报障）**：`requirements.txt` 全 `>=` 不锁版本，重建镜像拉到 sqlmodel **0.0.47**——其 DateTime 自 **0.0.45** 起换成 `UTCDateTime` TypeDecorator，**绑定时 naive datetime 直接 raise**（"Datetime values must have timezone information"），而代码库全线 naive UTC（`models.utcnow()` 取 UTC 后去掉 tzinfo）→ heartbeat/任务落库全炸、插件心跳连续失败 90s 超时、**所有工作区离线**（插件侧完全正常，纯服务端问题）。修复：`sqlmodel>=0.0.22,<0.0.45`（实测 0.0.45 仍炸、**0.0.44 naive 写库 OK**；本机 venv 0.0.42 同约定）。注意：**库里存的一直是 UTC，跨时区语义未受影响**——这是"naive UTC vs aware UTC"两种等价表示法的 Python API 口味之争，不是时区 bug。教训：不锁版本 = 构建不确定，同类事故防不胜防（见高优先级待办：锁文件 + aware 迁移）
 - **2026-09-30 deepseek harness（dsh）插件——第三种 harness 接入（源码 D:\wangxu\work\deepseek-harness，Cordis 微内核 + bundle 安装）**：新增 `plugins/deepseek/`（bundle 形态：`package.json` 带 `dsh.bundle.patch` + `cordis.patch.yml` insert 行，`dsh plugin [--profile <name>] add <本地目录>` 安装，**换 profile 要再装一次**）。**模式设计（用户拍板）**：dsh 无前台/后台之分——web UI 多会话并行、进程常驻即在线、浏览器关了照样跑，任务执行位置 = **per-caller 会话**（`sessions.json` 复用，同 opencode 后台模式），用户随时在 dsh Web UI 点开会话看全程；**在线 = dsh 进程在跑**（插件 30s 心跳，无 execution_mode/无 TUI 心跳插件）。**零运行时裸依赖**（对齐 opencode V2 哲学）：`createUserMessage` 手构、SessionId/ApprovalRequestId 品牌类型运行时就是 string、不 import `@deepseek-ai/*`。链路：`message/send` → `agents.create/resume`（cwd=工作区目录）→ `agent.followup()` 注入 → **接单即 ack** → `session/event` 单监听按 session 路由（`sessionTasks` 表，一会话同时一任务轮）→ text/reasoning（`assistant/attempt` stream 快照，len 门槛去重）/tool（`tool/call`+`tool/result`）→ `turn/end`（completed/max-tokens→completed；error/aborted/blocked→failed）→ artifact + 终态。**权限双向**：`approval/asked`（真实 ApprovalRequestId）→ input-required，插件同时注册 `approval/request` waterfall 应答器——远程应答（web/飞书/微信）经 WS 续聊 resolve；本地 UI 先答则 `approval/decided` 到达自动撤下（先答先算）。安装脚本 `install-deepseek.sh|.ps1`：bundle 复制到 `~/.dsh/agent-swarm-plugin`（index.js 转发器 → tsx 加载 src/*.ts）+ 写 `~/.config/dsh/agent-swarm.json` + **register.mjs 直调 MCP `workspace_add`（agent_type=deepseek，purpose 取 AGENTS.md 首行）写 workspace.md**——装完即用。deploy 分发器零改动（自动遍历 plugins/ 找 install-<name>.*）。**未实测**：dsh 实机装插件 E2E（心跳/任务/权限/简报）、`agents.create` 无 factory 场景、approval/request 应答器与内建 answerer 的竞态
+- **2026-11-26/27 Codex 接入 + 桌面插件管理器批次（ChatGPT 主导，wangxu 修补 Linux 侧）**：① **plugins/codex**——`swarm-mcp.mjs` stdio MCP 桥（随 Codex 会话 cwd 自动 spawn 常驻 worker，`agent_type=codex`+background 心跳，前台接单绑定 TUI 会话 / 后台独立 App Server 会话）+ `$swarm-*` skill；服务端配套（heartbeat 按 agent_type 拒绝非 codex、WS hello 要求 background、workspace_add 按 path 接管离线工作区）。② **desktop/ 桌面插件管理器**（PySide6）：检测本机客户端与版本、逐客户端安装/更新插件、托盘+开机自启、切平台重装/登出卸载；`build.py` 打 Windows setup.exe / Linux deb（GitHub Actions `plugin-manager` workflow 三矩阵）。③ **admin 安装包上传**（c9f8384）：「安装包」tab 上传 EXE/DEB 到 `data/`，`/download/plugin-manager` 本地优先、无包回退 GitHub Release；**macOS 暂不支持**（主页按钮/workflow matrix/docs 均移除）。④ Linux 侧修补（wangxu）：deb Depends 错名 `libglib2.0`→`libglib2.0-0t64 | libglib2.0-0`（4b3e16f，Mint 22 实测 dpkg 报缺依赖）；GUI 进程无 nvm PATH 探测不到 CLI→`$SHELL -i -l -c 'which'` 登录 shell 视角兜底（66fa5f8）。⑤ opencode 插件两修：dispose 补发监控轮 idle/任务 failed（401d5ed，消除中枢永久「执行中」）；Desktop 心跳适配新版 drafts.sqlite window tabs schema（28ec6a7）
 - ~~**headless spawn opencode 生成 purpose**~~（2026-09-14 已废弃）：挂 `--session 当前会话` 把对话上下文带进总结上传过屁话；专属 summarySessionId 复用会话方案复杂度又高，写了又删。purpose 回归前台 agent 自己分析（md 命令流程）
 - **2026-10-01 deepseek harness（dsh）全功能对齐 + 中枢 dsh 专属控件 + 跨工作区长任务完成提醒（用户驱动）**：① **dsh 监控**——session/event 非任务轮全走监控管道（默认常开无开关，`/swarm-monitor` 命令从 opencode V1/V2 一并移除，文档统一「默认常开」口径，关闭走渠道侧）；② **中枢 DshEntry 控件**——模仿 dsh web UI 浅色主题、右对齐淡蓝气泡、工具行 IN/OUT 卡 + chevron 展开；③ **权限应答按 agent_type 分派**——dsh 无「始终允许」（`permission_replies()` 两选项），web/飞书/微信卡片全部适配；dsh 权限 waterfall 先答先算（prepend 抢队头 + 立即 next() 放行本地 UI + `Promise.race`，无超时，不设看门狗）；④ **跨工作区长任务完成提醒（E2E 实测全链路）**——`a2a_call` 的 `from_workspace` 升级**必填**（schema required + 业务校验；agent 读最新 MCP 描述会自行适配；缺失 = 提醒无回送地址直接拒绝），任务终态后每 `AGENT_SWARM_NOTIFY_DELAY`（默认 60s）复查：结果未取走（`a2a_task` 查询/`wait_task_final` 送达即标记）且发起方前台轮已收尾 → 推极简提醒（caller=nexus-notify，只带 task_id + 取回指引）；发起方还在等则**继续复查**（首版一次性检查在发起方中途放弃时永久漏提醒——实测 bug），上限 120 轮；离线排队上线补推；install-deepseek.ps1 双 BOM 事故修复（叠加 BOM 被 PS 当 token 报「无法识别 ﻿#」）。⑤ 文档同步：README/README_CN（dsh 接入 + 提醒机制 + 监控常开口径）、requirements.md（§3 a2a_call 必填、§4 提醒机制、§9 监控常开 + dsh、§10 dsh 安装）
 - ~~teams 团队功能~~（API/前端已删，**表保留**，用户"想好后再加"）
@@ -48,6 +50,189 @@
 - ~~workspace_call 自定义协议~~（被 A2A 替代，workspace_calls 表已 DROP，改 a2a_tasks）
 - ~~视频走 git lfs~~（放弃：mp4 39MB 普通 blob 已推送成功，用户接受仓库变大）
 - ~~e2e 测试脚本~~（用户 2026-09-12 决定放弃，scripts/test_plugin_smoke.ts 是死代码可删可留）
+
+- **2026-10-01 团队与工作区共享（feat/team，用户驱动）**：把工作区作为"工具"共享给团队。**核心原则：共享只授予调用权，不授予可见权**——共享**不**并入 `visible_workspace_ids`/`_owns`，团队成员看不到对方工作区的监控/Nexus/产物/简报/调用细节。① **组织**：`Team.owner_id`=队长唯一真源；邀请(kind=invite)/申请(kind=request)共用 `team_members`+status；`join_policy`=approval/open/closed；踢人/移交/退出（队长须先移交或解散）；数量限制 env 优先（创建 3/加入 8/单团队 50/待处理 10）。② **共享**：新增 `team_workspaces` 多对多（仅属主、只能共享到自己已加入的团队、一个工作区可共享多团队）。③ **跨用户调用**：`a2a_call` 目标可见性=`can_invoke`（自有 or 共享给我所在活跃团队）；内部任务 `user_id`=**执行方属主**（加密与简报/权限路由归属）、新增 `from_user_id`=调用方（取件授权）；`a2a_task` 双授权、解密用任务属主 key；微信/飞书简报与权限卡天然只到属主（渠道零改动）。④ **调用记录**：`list_calls`/`delete_call` 加 `from_workspace_id` 维度，A/B 双方各见"指令+答复"。⑤ **前端**：顶栏「团队」页（创建/发现加入/审批/邀请/踢人/移交/退出/解散）+ 工作区页共享多选；不做网页端共享工作区调用入口。⑥ 访问控制集中在 `server/teams_service.py`；测试 `test_teams.py`/`test_team_calls.py`/`test_team_isolation.py` 共 29 例（全套 66）。需求见 `docs/team_requirement.md`。⑦ **产物随工作区共享**：`artifact_upload` 的 `workspace_id` 升为**必填**（产物归属工作区）；归属工作区被共享给团队后，团队成员在该页可见/可下载（只读、不可 pin/delete）；存量产物按 `task_id` 回填（`test_artifact_share.py` 3 例，全套 69）。⑧ **站内信**：团队生命周期事件（邀请/申请/加入/被踢/退出/移交/解散）落 `notifications` 表，`/api/notifications` REST + 顶栏铃铛未读徽标（`test_notifications.py` 4 例，全套 74）。
+
+- **2026-11-26 Codex 适配器（后台 worker 自动启动，收尾）**：Codex 启动时由 `codex mcp` 拉起的 `swarm-mcp.mjs`（cwd=会话工作目录）自动 spawn 安装目录的 `worker.mjs`；worker 上报心跳（agent_type=codex）并连 `/ws/plugin` 接单，MCP 子进程退出/父进程消失时随之停止（stdin close + ppid 轮询兜底）。后台任务里嵌套的 App Server 用 `AGENT_SWARM_CODEX_NO_WORKER=1` 防止递归拉起 worker。服务端配套：Codex 工作区只接受 Codex 心跳、WS hello 必须 `execution_mode=background`、`workspace_add(agent_type=codex)` 可在原适配器离线后沿用原 ID 接管（保留 role/notes/历史）且新注册保持 offline 等 worker 心跳；REST 建工作区遇到 Codex 归属返回 409。文档/网页同步：不再需要手动运行 worker，日志在安装目录 `worker.log`；手动命令保留给无 TUI 的常驻场景。测试：`node --test tests/codex.test.mjs` 与 `SWARM_CODEX_TEST_PYTHON=.venv/Scripts/python.exe node --test tests/codex_runtime.test.mjs`（bridge 自动拉起 worker → 派单 → completed）。
+
+## ✅ 已完成：团队功能（分支 feat/team，2026-10-01）
+
+> 需求详见 `docs/team_requirement.md`。核心原则：**共享 = 授予"调用权"，不授予"可见权"**——团队成员可 `a2a_call` 共享工作区并拿最终答复，但看不到监控/Nexus/产物/简报/调用细节。数量限制：创建默认 3、加入默认 8。
+
+### P1 模型 + 团队/共享 REST + 数量限制 + 访问控制助手
+- [x] P1-1 模型：`Team` +join_policy/description；`TeamMember` +status/kind/initiated_by/created_at；新增 `TeamWorkspace`；`A2aTask` +from_user_id
+- [x] P1-2 迁移：`db._migrate` 加列（teams/team_members/a2a_tasks）+ 历史成员回填 active；新表 create_all
+- [x] P1-3 配置：`AGENT_SWARM_TEAM_MAX_OWNED=3` / `MAX_JOINED=8` / `MAX_MEMBERS=50` / `MAX_PENDING=10`
+- [x] P1-4 访问控制助手 `server/teams_service.py`：active_team_ids / quota 校验 / shared_workspace_ids / can_invoke
+- [x] P1-5 团队 REST `server/api/teams.py`：CRUD + 邀请/申请/审批/踢人/退出/移交 + invitations
+- [x] P1-6 工作区共享 REST：`PUT/GET /api/workspaces/{wid}/shares`（仅属主；删工作区级联清理）
+- [x] P1-7 路由注册 `server/main.py`（+ TeamError → HTTP 处理器）
+- [x] P1-8 测试 `tests/test_teams.py`：18 例（数量限制 / 生命周期 / 共享 / can_invoke 隔离）；全套 55 例通过
+- [x] P1-9 文档：TODO 记录（本清单）+ 迁移在旧库上实测通过
+
+### P2 MCP + 调用记录 + 完成提醒兼容
+- [x] `list_workspaces` 并入共享工作区（带 shared 标记，字段 name/purpose/capabilities/agent_type/status/owner；隐藏 path/notes）
+- [x] `a2a_call` 目标可见性放宽（can_invoke）+ 写 `user_id=执行方属主` / `from_user_id=调用方`（执行方属主 key 加密）
+- [x] `a2a_task` 授权 `user_id==我 OR from_user_id==我`；解密/超时写回统一用任务属主 key
+- [x] 调用记录：`list_calls` / `delete_call` 加 `from_workspace_id` 维度（A、B 均可见指令+答复）
+- [x] 完成提醒链路跨用户兼容（按 from_workspace_id 回到发起方；7 例新测试覆盖）
+
+### P3 前端
+- [x] 顶栏「团队」页：创建/加入(发现目录)/成员/待审批/共享工作区/邀请/审批/踢人/移交/退出/解散 + 待办红点
+- [x] 工作区页「共享到团队」多选（仅属主，列出我所在团队）+ **共享工作区**只读表（属主/共享团队，不可启用/禁用/删除）；后端补 `GET /api/workspaces/shared`
+- [x] 不做共享工作区调用 UI（成员只走 MCP）
+- [x] 后端补 `GET /api/teams/discover`（按名搜索可加入团队；排除 closed / 已加入）
+
+### P4 测试 + 文档 + 隔离回归
+- [x] 隔离红线回归 `tests/test_team_isolation.py`：`_owns` 属主独占 / `visible_workspace_ids` 不含共享 / 通配订阅推送不泄漏
+- [x] 文档：`docs/requirements.md` §13 团队与共享、`docs/team_requirement.md` 状态回填、README/README_CN（功能摘要 + 团队章节 + MCP 表 + 配置表）、web 文档页（概念 + FAQ）
+- [x] 全套 66 例通过；web build + lint 通过
+
+### P5 产物随工作区共享（追加，2026-10-01）
+- [x] `artifact_upload` 的 `workspace_id` 升级为**必填**（schema keyword-only required + 业务兜底；产物归属工作区）
+- [x] 产物列表纳入"归属工作区被共享给我所在团队"的他人产物（`shared=true`，只读、不可 pin/delete）
+- [x] 迁移回填：存量产物按 `task_id` 关联任务补归属工作区（下次启动生效）
+- [x] 前端「产物」页：来源列（工作区/属主 + 团队共享标注）、共享产物隐藏 pin/delete
+- [x] 文档/skill 同步（requirements §3/§8、README/README_CN、web 文档页、deepseek SKILL、AGENTS）
+- [x] 测试 `test_artifact_share.py` 3 例 + `artifact_upload` 必填/归属校验；全套 69 例通过
+
+### P6 站内信（追加，2026-10-01）
+- [x] 模型 `notifications`（收件人/kind/title/body/team/actor/read/created_at）+ `server/notifications.py` 写侧 `add/add_many`
+- [x] 团队事件挂钩：邀请 / 申请 / 加入成功（本人+既有成员）/ 申请被拒 / 邀请被拒 / 被踢 / 退出 / 移交（新老队长）/ **解散（全部活跃成员）**
+- [x] REST `server/api/notifications.py`：list（limit/unread_only）、unread_count、`{id}/read`（仅本人）、`read_all`、`DELETE {id}`（仅本人）、`DELETE`（清空我的全部）
+- [x] 前端顶栏铃铛 + 未读红点徽标（20s 轮询）+ 面板（点击标记已读并跳团队页 / 全部已读 / 全部删除(二次确认) / 每条垃圾桶删除）
+- [x] 测试 `test_notifications.py` 5 例；全套 75 例通过
+
+### P7 规划器标志 + 只读展示页（追加，2026-10-02）
+
+> 来源：agent-swarm-planner（外部 core 服务，工作区 `XVgn9ogswmCbzrwzFPJheF`）接入平台，需要平台侧 planner 标志 + 只读页。**只读第一增量**，不做创建目标/审批/验收。
+
+- [x] 模型 `workspaces.role`（默认 `agent`，合法 `agent`/`planner`；**独立于 `agent_type`**，不参与权限分派）+ `models.normalize_role` 校验 + `db._migrate` 加列（回填 agent，幂等）
+- [x] MCP：`workspace_add(role=...)` / `update_info(role=...)`；`list_workspaces`（自有 + 共享项）返回 `role`
+- [x] REST：`GET /api/workspaces`（+ `/shared`）返回 `role`；`POST /api/workspaces/{wid}/role`（仅属主，非法 422）
+- [x] 前端顶栏「规划器」只读页 `PlannerPage`：`NexusWorkspaceSelect` 选 planner 工作区 → 订阅 `/ws/nexus` → 展示收到的 A2A 任务 + 最近一次成果（markdown）
+- [x] 测试 `test_planner_role.py` 4 例（MCP 落库/返回、update_info、REST 设置/权限、旧库迁移幂等）；全套 79 例通过
+
+### P8 规划器注册命令 `/swarm-add-planner`（追加，2026-10-02）
+
+> 修正：**不给 `/swarm-add` 加参数**（用户明确要求原样）。改为三个 harness 各加独立命令 `/swarm-add-planner`。
+
+- [x] opencode：`plugins/opencode/commands/swarm-add-planner.md`（`agent-swarm__workspace_add` + `role="planner"`）；安装脚本显式清单补该文件（sh+ps1）
+- [x] claude：`plugins/claude/commands/swarm-add-planner.md`（`mcp__agent-swarm__workspace_add`）；安装脚本 glob `swarm-*.md` 自动分发
+- [x] deepseek(dsh)：`plugins/deepseek/src/commands.ts` 抽出 `registerWorkspace(role)`，注册 `swarm-add-planner`（`registerWorkspace("planner")`）；已注册的普通工作区再次执行会 upsert 置为 planner。`register.mjs` 支持可选 `--role planner`
+- [x] `/swarm-add` 三 harness 均保持原样、无参数（`test_planner_commands.py` 守卫）
+- [x] 文档：README/README_CN「如何注册规划器工作区」、web 文档页命令表 + 「规划器」节、AGENTS.md 分发 gotcha
+- [x] 测试 `test_planner_commands.py` 7 例；全套 86 例通过、web build 通过、deepseek `tsc --noEmit` 通过
+
+### P9 规划器控制通道 `/ws/planner` + 真实规划器页（追加，2026-10-03）
+
+> planner-core 在用户内网，平台访问不到其端口 → 改为 **core 主动外连**平台 WS，平台操作经此下发、core 推回「目标+任务树」快照。协议文档：`agent-swarm-planner/docs/planner-platform-protocol.md`。
+
+- [x] 模型 `planner_state(workspace_id PK, payload TEXT, updated_at)` + `db._migrate` `CREATE TABLE IF NOT EXISTS`（幂等）
+- [x] 新模块 `server/planner_channel.py`：`WS /ws/planner`（apikey+workspace_id hello、单连接新顶旧、ping/pong、state upsert、op_result 记录）+ 内存操作历史；`main.py` 注册路由
+- [x] REST（JWT/apikey，属主校验）：`GET /api/planner/{wid}/state`、`POST /api/planner/{wid}/op`（core 离线 409、缺 op 422）、`GET /api/planner/{wid}/ops`
+- [x] 前端 `PlannerPage` 重做：目标列表 + 新建/编辑/归档表单、任务树（依赖缩进）、催促/通过拆解/重新拆解/验收（通过/拒绝）；2.5s 轮询 state；操作走 op
+- [x] 测试 `test_planner_channel.py` 5 例（WS hello/错误、state 缓存+op 往返+回执、离线 409/422/401、属主 404、迁移幂等）；全套 91 例通过、web build 通过
+- [x] 文档：README/README_CN、web 文档页「规划器」节、AGENTS.md、requirements §15 同步
+
+### P10 规划器：拆解审批状态 + 专家工作区（追加，2026-10-03）
+
+> 均为 core 推送、平台透传展示（后端 state 原样存储返回，无需改接口）。
+
+- [x] **拆解审批**：`goals[].plan_status`（draft/approved）目标列表徽标；`通过拆解` 仅 draft 时显示、`重新拆解` 常显；draft 时任务树提示「待审批，通过后 agent 才会派发」；缺失按 draft 兼容
+- [x] **专家工作区**：建目标表单用 `NexusWorkspaceSelect` 选专家（自有 + 团队共享，排除当前 planner 自身），`goal.create` 带 `expert_workspace_id`/`expert_name`；目标列表显示「专家：名字」
+- [x] **专家验收点**：`acceptance_type=expert` 行标「专家验收点」徽标；`status=waiting_expert` 显示「待专家验收」（橙色）；该类任务不显示人工「通过/拒绝」（专家裁决由 planner agent 自动完成）
+- [x] 类型：`PlannerGoal` 加 `plan_status`/`expert_workspace_id`/`expert_name`
+- [x] 测试 `test_planner_channel.py` 扩展断言（plan_status + 专家字段 + expert/waiting_expert 任务透传）；全套通过、web build 通过
+- [x] 文档：requirements §15、README/README_CN、web 文档页「规划器」节
+
+### P11 规划器：目标删除 / 激活（追加，2026-10-03）
+
+> core 新增 `goal.delete`（硬删除，级联任务树/执行记录）与 `goal.activate`（archived→active）；`goal.archive` 为软隐藏。
+
+- [x] 目标列表「归档 / 激活」按 `goals[].status` 切换（active→归档，archived→激活）；归档按钮文案注明可激活恢复
+- [x] 「删除」按钮 + **二次确认 Modal**（文案：不可恢复、连同任务树/执行记录删除、想隐藏请用归档）；确认后发 `goal.delete`、清空选中
+- [x] 操作列宽度 430→520（多一个按钮，保持一行）
+- [x] 「隐藏已归档目标」复选框（**默认勾选**，cookie `swarm_planner_hide_archived` 记忆 30 天）：勾选时不显示 `status=archived` 目标（新建默认可见、归档后从默认视图消失），取消勾选可查看并「激活」/「删除」
+- [x] 测试 `test_planner_goal_lifecycle_ops`（archive/activate/delete 三个 op 原样下发）；全套 93 例通过、web build 通过
+- [x] 文档：requirements §15、README/README_CN、web 文档页、AGENTS.md
+
+### P12 规划器：目标字段 UI 适配（priority/deadline/criteria_confirmed，追加，2026-10-03）
+
+- [x] 优先级改**下拉 高/中/低**，提交整数（高=2/中=1/低=0）、新建默认「中」；列表映射回文案（未知回退原文）
+- [x] 截止可选：placeholder「不填则无截止」，列表空值显示「无截止」
+- [x] 成功标准旁显示 `criteria_confirmed` 徽标（1→「专家已确认」绿 / 0→「待专家确认」黄）；人工编辑成功标准有改动时下发 `criteria_confirmed=0`
+- [x] 类型：`PlannerGoal.priority: number|string`、`criteria_confirmed?: number`
+- [x] 测试：state 透传断言（priority 整数 2 / deadline "" / criteria_confirmed 1）；op payload 透传含整数优先级；全套通过、web build 通过
+- [x] 文档：requirements §15、README/README_CN、web 文档页
+
+### P13 规划器：专家可为 planner 自身（自评审，追加，2026-10-03）
+
+- [x] 专家工作区选择器**不再排除当前 planner 工作区**（可选中自身）
+- [x] `goals[].expert_workspace_id === 当前 planner wid` 时，目标列表专家处显示「本工作区（自评审）」徽标；表单选中自身时提示「自评审：planner agent 自行拆解，不走 A2A」
+- [x] 测试：state 快照含 `expert_workspace_id == wid` 的自评审目标并断言透传（平台不做特殊处理）；全套通过、web build 通过
+- [x] 文档：requirements §15、README/README_CN、web 文档页、AGENTS.md
+
+### P14 规划器：任务树可读性优化（追加，2026-10-03）
+
+- [x] 任务列只显示可点击**标题**（链接），移除内联长文本；点开**任务详情弹窗**：描述 / 依赖标题 / 建议与实际执行 agent / 验收类型 / 状态 / 验收结果 / 更新时间
+- [x] 依赖列只显示所依赖任务标题（逗号分隔，`taskTitle` 映射）
+- [x] 类型 `PlannerTask` 加可选 `description` / `suggested_agent`（core 如有推送则展示，缺失显示「-」）
+- [x] 既有操作不回归；web build 通过；文档同步（requirements §15、web 文档页）
+
+### P15 规划器前端 UI 打磨（追加，2026-10-03）
+
+- [x] 工作区页把规划器工作区**置顶**并加紫色「规划器」标记；顶栏「规划器」入口仅当拥有 planner 工作区时显示（653cca9）
+- [x] 目标列表「状态 / 拆解」两列**合并为「状态」**，用中文彩色 tag 展示（进行中/已归档 + 草稿/已通过 + 专家已确认/待专家确认）；标题列只留标题 + 专家（653bd37 / 7923acb）
+- [x] 操作按钮统一抽成复用控件 **`ActionBtn`**（图标 + 文字；默认正常色，仅 disabled 灰）；任务树折叠按钮加大为 chevron；图标与文字对齐修正（910a3c5 / b1717a1 / 28e6024）
+- [x] **弹窗内工作区下拉不再撑出滚动条**：空间不足时向上弹出 + 按可用高度限高，弹窗内宽度收紧、长文本省略（6934aec）
+- [x] 成功标准输入**新建不含、仅编辑可改**（改动置回待确认）；任务详情「实际执行 agent」置 `-`（core 暂无独立字段）（945bb67 / aec36b6）
+- [x] 文档同步：requirements §15、README/README_CN、AGENTS.md、web 文档页、TODO
+
+### P16 服务端前台任务级串行（追加，2026-10-03）
+
+> 背景：用户发现"已有一个 A2A 任务 working（前台模式），后续任务不排队"——根因是服务端从无任务级门禁，新任务只要工作区可派发就立即 RPC，插件"接单即回 ack + 直接注入前台会话（V2 `delivery:steer` / V1 `promptAsync`）"，`queued` 秒变 `working`。
+
+- [x] `nexus_a2a._foreground_active(wid)`：前台模式且有非 monitor 的 `working`/`input-required` 任务 → 占用；后台模式豁免、监控轮不算占用
+- [x] 新任务统一经 `dispatch_queued_for` 派发（新增每工作区 `_dispatch_lock`；前台一次只派最旧的一个，ack 成功即置 working，锁内复检防重复）；后台模式维持并发全派
+- [x] `_send_message_core`（web/微信/飞书新任务）、`a2a_rpc` 非流式/流式新任务改走队列派发器；续聊（`task_id` 路径、`nexus_reply`）直发不受门禁
+- [x] 终态拉下一个：`handle_plugin_event` 终态、`tasks/cancel`、`cancel_task_by_id`、`_wait_final`/`_stream_response` 超时置 failed → `_kick_queued` 触发 `dispatch_queued_for`
+- [x] 测试：`tests/test_foreground_serial.py`（6 例：占用语义/后台豁免/监控轮豁免/一次一个/忙时不派/后台全派/终态拉下一个）；`test_dispatch_enc.py` 补清理残留未终态任务（共享 `w-test` 污染）
+- [x] 文档：AGENTS.md「前台任务级串行」条；本 TODO
+- [ ] 待验：真机「前台跑长任务时再发一个 → 第二个显示 queued、首个终态后自动开跑」
+
+### P17 调用记录 abort（追加，2026-10-03）
+
+- [x] 服务端 `POST /api/nexus/{wid}/cancel`（JWT/apikey + 属主校验 → `cancel_task_by_id` → `tasks/cancel`；终态幂等 `ok:false`）
+- [x] 前端「调用记录」：进行中（queued/working/input-required）行尾显示「中断」图标按钮（终态行仍是删除）+ 详情弹窗「中断任务」+ 二次确认弹窗；`api.cancelTask`
+- [x] 测试 `tests/test_nexus_cancel.py`（中断成功 / 终态 false / 422·401 / 非属主 404）；web build 通过；文档同步（requirements、AGENTS、web 文档页）
+
+### P18 飞书时间线：思考拼接 + 关打字机（追加，2026-10-03）
+
+- [x] `feishu/stream_card.py`：`RoundCards.ensure_thinking(part_id, text, mode)` —— reasoning 跨 part **拼成一张卡**（`append` 累积 / `replace` 覆盖该 part；监控轮无 mode 走前缀启发式），修复「只显示一段一段、结束才出全文」
+- [x] 时间线卡 `config.streaming_config`（`print_step=5000`/`print_frequency_ms=1`/`print_strategy=fast`）压掉飞书打字机（`streaming_mode` 必须保持 true，否则流式更新接口 300309）
+- [x] `feishu/bridge.py`：A2A 与监控两条 reasoning 路径都把 `mode` 传给 `ensure_thinking`
+- [x] 测试 `tests/test_feishu_stream_card.py`（拼接/覆盖/启发式/既有卡替换 + schema streaming_config）；全套 131 passed
+- [x] 插件补 `mode`（2026-10-03）：opencode V2 `emitStream` 监控分支透传 append/replace；opencode V1 与 deepseek 监控 reasoning/text 固定 `replace`（全量快照）；`feishu/bridge` 监控 text 也按 mode 拼接；web 监控渲染按 mode 拼接/覆盖。**改插件需重装 + 重启 opencode 才生效**
+- [ ] 待用户真机验证：飞书思考卡连续增长（不再一段一段）、无逐字慢放
+
+### P19 前端中英文双语（阶段一：公开页，追加，2026-10-02）
+
+> 用户需求：前端网页增加英文版本，顶栏加 EN/CN 切换，默认中文。分阶段推进，第一批覆盖公开页；文档页全部正文翻译、代码/命令不动。
+
+- [x] 新增轻量 i18n `web/src/i18n.tsx`（`LangProvider` + `useI18n().t(zh,en)` + 富文本 `<L zh en>`；语言存 localStorage `swarm_lang`，默认 zh；同步 `<html lang>`）；`main.tsx` 包 Provider
+- [x] 顶栏新增 **中 / EN 切换** `LangSwitch`（`.lang-switch`，登录与否都可见）
+- [x] 翻译公开页：顶栏导航、首页（Hero / 安装 / 关于 10 张特点卡 / 能做什么 / 文档 CTA）、文档页全 10 章正文、登录注册弹窗、SupportedAgents
+- [x] web build 通过；pytest 132 passed（服务端未改）
+- [ ] 阶段二：逐页翻译登录后的管理页（中枢 / 工作区 / 调用记录 / 产物 / 账号 / 团队 / 规划器）与站内信
+
+### P20 前端中英双语（阶段二：全站覆盖 + 专家验收，追加，2026-10-02）
+
+- [x] 逐页翻译登录后管理页与共享组件：共享 chrome/账号区（通知铃 / 账号页 / 飞书绑定 / 微信 ClawBot / API Key / 改密 / 工作区选择器）、中枢 Nexus 与三套时间线控件（dsh/opencode/claude）、团队页、工作区页、产物页、调用记录页、规划器页、后台管理页 AdminPage（含其顶栏与登录卡的中/EN 切换）
+- [x] 状态标签统一（完成/失败/取消/待输入/执行中/排队；目标 进行中/已完成/已归档），调用记录 / 规划器 / 后台共用译法
+- [x] 收尾补漏（f29b9a4）：`VideoPlayer` 声音提示、`AgentTypeIcon` 未知 agent 标签、`api.ts` 抛错兜底文案改用新增的非组件版 `tGlobal`
+- [x] 专家验收（t9）通过：静态全量扫描 `web/src` 无残留硬编码中文正文（仅剩注释 / `DOC_SECTIONS` 的 zh 翻译源 / 语言按钮「中文」/ 命令串 `你的apikey` 等合理例外）；`cd web && npm run build` exit=0、`npm run lint` 0 errors；代码核验 `swarm_lang` 默认 zh + 持久化 + `<html lang>` 同步；未做真实浏览器布局走查（本会话无桌面浏览器）
+- [x] 规划器目标列表：已完成目标（`status=done`）标题前加**金色奖杯**、状态标签补 done→已完成/completed（af3b3a3）
 
 ## 已完成（除注明外均已进 git）
 
@@ -92,7 +277,7 @@
 - ⚠️ **待验证**：权限 input-required **应答**全链路（从没真弹过权限框）、取消（`session.interrupt`）、后台续聊 resume、`session.error`→failed、5 条命令的交互行为、ps1 在 Windows 实机（只做了 BOM/括号静态检查）
 - ⚠️ **未部署**：服务端改动（多连接/不阻塞/连接池加固/dispatchable）需**重建镜像**才生效；线上目前仍是旧镜像（且旧镜像里没有 V2 插件——其它机器今天跑安装命令拿到的还是 V1 插件，不受影响）
 
-### 产物功能（2026-09-22，已提交推送；IM 推送真机已验）
+### 产物功能（2026-09-22，已提交推送；IM 推送真机已验；2026-10-01 归属工作区 + 随团队共享）
 
 > Agent 产出文件回传：MCP `artifact_upload` 签一次性上传 URL → agent `curl -F` 直传 → 服务端落盘 + IM 推送（飞书文件消息/微信文件 item，降级文本链接）+ web「产物」页管理。**无 base64**（二进制不出现在 JSON 请求体里）。
 
@@ -105,6 +290,7 @@
 - ✅ **web「产物」页**（顶部导航）：文件名（点击下载）/大小/上传时间/保留倒计时/固定 toggle/删除（二次确认 Modal，30s 自动刷新）；首页与文档页补产物管理说明（e2f4986）
 - ✅ **skill**：opencode + claude 两处 `artifact_upload` 两步用法章节
 - ⚠️ **修复轮（579e57f）**：① 飞书 SDK 响应字段名错误——`CreateFileResponseBody` 是 `file_key` 不是 `file_id`（线上 AttributeError，上传成功但推送崩，走异常分支没发文件）→ 已改；② 产物页删除确认从行内气泡改居**中 Modal**（grid td `overflow:hidden` 气泡被单元格裁剪且相邻行遮挡）
+- ✅ **2026-10-01 归属工作区 + 随团队共享**（feat/team P5，详见上面「团队功能」节）：`artifact_upload` 的 `workspace_id` 升为**必填**（产物归属工作区，schema required + 业务兜底；MCP 描述写清读取处）；`GET /api/artifacts` 返回自有 + **归属工作区被共享给我所在活跃团队**的他人产物（`shared=true`，只读、不可 pin/delete）；无归属工作区不共享；存量产物启动迁移按 `task_id` 回填；产物页加「来源」列（工作区/属主 + 团队共享标注）。`tests/test_artifact_share.py` 3 例
 
 ### 微信 ClawBot 渠道 nexus-weixin-clawbot（2026-09-19 实现 + 2026-09-20 真机 E2E 全过）
 
@@ -249,7 +435,9 @@
 
 ### 高优先级
 
-- [x] **桌宠对接 E2E 收尾**（2026-10-01 用户确认：桌宠已 OK）：① 接单即 ack ② WS 通配订阅 ③ web 通配兼容——均验证通过
+- [ ] **Codex 插件 E2E**（2026-11-26 接入，未实测）：装到真机 codex TUI 后验——worker 随 MCP 启动并心跳上线、`$swarm-add` 注册、接单到绑定 TUI 会话 / 后台 App Server 会话、任务状态回传、`$swarm-bind` 换绑
+- [ ] **桌面管理器 Linux 实测补验**：Mint 22 装 deb 后检测/安装/更新各插件全流程（nvm 探测已修 66fa5f8，libglib2.0 Depends 已修 4b3e16f）；Windows setup.exe 由 ChatGPT 侧验证
+- [ ] **桌宠对接 E2E 收尾**（2026-10-01 用户确认：桌宠已 OK）：① 接单即 ack ② WS 通配订阅 ③ web 通配兼容——均验证通过
 - [x] **V2 opencode 全链路 OK**（2026-10-01 用户确认：v2 opencode 已 OK）——心跳/前台注入/后台任务/监控/权限应答实测通过；V2 提问（form）应答仍等官方补 ctx 能力（只上报）
 - [x] **飞书渠道 OK**（2026-10-01 用户确认）——时间线/简报/权限卡/监控同步实测通过
 - [x] **微信渠道 OK**（2026-10-01 用户确认）——真机 E2E（2026-09-20）+ 后续批次稳定运行

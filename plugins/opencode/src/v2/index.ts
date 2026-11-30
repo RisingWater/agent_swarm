@@ -22,8 +22,10 @@ import { appendFileSync, existsSync, readFileSync, statSync, truncateSync } from
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { readWorkspaceId } from "../wsfile"
-import { readSessionMap, writeSessionEntry } from "../sessions"
+import { readBoundSession, readSessionMap, writeSessionEntry } from "../sessions"
 import { loadConfig } from "../config"
+import { SwarmClient } from "../client"
+import { desktopHasProject } from "../desktop_heartbeat"
 import { runBackgroundTask } from "./background"
 import {
   startNexusA2AClient,
@@ -115,9 +117,35 @@ const plugin: PluginDef = {
       return
     }
     const config = cfg // 闭包内使用（TS 收窄在嵌套函数里失效，固定非空引用）
-    // 注意：**心跳/在线判定不在这里** —— 本插件由 service 按 location 常驻加载，
-    // 若在此心跳，凡是 service 加载过的项目（哪怕没开 TUI）都会 online（用户实测问题）。
-    // 在线改由 CLI 插件（TUI 进程，src/v2/tui.ts）心跳：开着 TUI 才在线。
+    // 注意：**心跳/在线判定默认不在这里** —— 本插件由 service 按 location 常驻加载，
+    // 若无条件在此心跳，凡是 service 加载过的项目（哪怕没开 TUI）都会 online（用户实测问题）。
+    // 在线由 CLI 插件（TUI 进程，src/v2/tui.ts）心跳：开着 TUI 才在线。
+    //
+    // 例外：opencode Desktop（Electron 版）没有 TUI 进程，CLI 插件不会跑，其项目会
+    // 永远离线。Desktop 把「当前打开的项目」持久化在 drafts.sqlite（projects.local，
+    // 关掉即挪 recentlyClosed，实测），本目录在列表里就代为心跳（desktop_heartbeat.ts）。
+    // TUI 心跳与之并存且幂等，谁在跳都一样；Desktop 关掉项目 → 停跳 → 90s 自然离线。
+    const HEARTBEAT_MS = 30_000
+    const hbClient = new SwarmClient({ serverUrl: config.serverUrl, apiKey: config.apiKey })
+    let hbTimer: ReturnType<typeof setInterval> | null = null
+    let hbWasIn = false
+    async function desktopBeat() {
+      const wid = readWorkspaceId(directory)
+      if (!wid) return
+      const inDesktop = desktopHasProject(directory)
+      if (inDesktop !== hbWasIn) {
+        log(`desktop heartbeat ${inDesktop ? "on" : "off"}: wid=${wid.slice(0, 8)} dir=${locTag}`)
+        hbWasIn = inDesktop
+      }
+      if (!inDesktop) return
+      try {
+        await hbClient.heartbeat(wid, currentSessionId, "opencode", "")
+      } catch (e) {
+        log(`desktop heartbeat failed: ${e}`)
+      }
+    }
+    void desktopBeat()
+    hbTimer = setInterval(() => void desktopBeat(), HEARTBEAT_MS)
 
     let currentSessionId = ""
     let stopped = false
@@ -161,9 +189,9 @@ const plugin: PluginDef = {
     }
 
     /** 该会话是否属于本 location（服务端下发的 session_id 可能是脏数据） */
-    async function ownsSession(sessionId: string): Promise<boolean> {
+    async function ownsSession(sessionId: string, checkStore = false): Promise<boolean> {
       if (!sessionId) return false
-      if (seenSessions.has(sessionId)) return true
+      if (!checkStore && seenSessions.has(sessionId)) return true
       try {
         const s: any = await ctx.session.get({ sessionID: sessionId })
         return String(s?.location?.directory ?? "") === directory
@@ -186,7 +214,8 @@ const plugin: PluginDef = {
         return
       }
       const round = monRounds.get(sid)
-      if (round) monitorEmit({ roundKey: round.roundKey, sessionId: sid, type: kind, partId, text })
+      // mode 一并下发：监控轮消费方（飞书/微信/web）据此 append 拼接 vs replace 覆盖
+      if (round) monitorEmit({ roundKey: round.roundKey, sessionId: sid, type: kind, partId, text, mode })
     }
 
     function emitTool(
@@ -330,7 +359,12 @@ const plugin: PluginDef = {
     ): Promise<string | null> {
       // 每个任务重读配置：/swarm-mode 切换执行模式无需重启
       const live = loadConfig() ?? config
-      if (live.executionMode === "background") {
+      const bound = readBoundSession(directory)
+      if (bound && !await ownsSession(bound, true)) {
+        a2aEmit(statusUpdate(task, "failed", { final: true, message: agentMessage("绑定的 OpenCode 会话不可用，请重新绑定或运行 /swarm-unbind", task) }))
+        return null
+      }
+      if (!bound && live.executionMode === "background") {
         // 后台模式：spawn headless opencode 进程（V2 不需要 --pure——插件由 service 加载，
         // run 只是客户端）。会话按来源映射表续聊；不碰前台会话。
         const resume = readSessionMap(directory)[caller] ?? ""
@@ -352,11 +386,11 @@ const plugin: PluginDef = {
       }
       // 服务端下发的 session_id 可能是别 location 的（历史脏数据）：用 session.get 的
       // location.directory 校验归属，通过才用；否则退回本 location 当前会话，再不行新建。
-      const serverOwned = serverSessionId ? await ownsSession(serverSessionId) : false
-      if (serverSessionId && !serverOwned) {
+      const serverOwned = !bound && serverSessionId ? await ownsSession(serverSessionId) : false
+      if (!bound && serverSessionId && !serverOwned) {
         log(`a2a ${task.taskId.slice(0, 8)}: ignore foreign serverSessionId ${serverSessionId.slice(0, 14)}`)
       }
-      let sessionId = (serverOwned ? serverSessionId : "") || currentSessionId
+      let sessionId = bound || (serverOwned ? serverSessionId : "") || currentSessionId
       if (!sessionId) {
         try {
           const created: any = await ctx.session.create({ title: `A2A-${task.taskId.slice(0, 8)}` })
@@ -373,6 +407,7 @@ const plugin: PluginDef = {
       } catch {
         /* 快照失败不阻塞注入 */
       }
+      if (bound && a2aRunFor(sessionId)) return null
       a2aRuns.set(task.taskId, { sessionId, injected: false, lastAssistantIdBefore, inputSeen: new Set() })
       log(`a2a ${task.taskId.slice(0, 8)}: session ${sessionId}`)
       onAccepted?.(sessionId) // 接单即回 ack：服务端只等 30s，不能等整轮结束
@@ -542,7 +577,7 @@ const plugin: PluginDef = {
       apiKey: config.apiKey,
       workspaceId: () => readWorkspaceId(directory),
       sessionId: () => currentSessionId,
-      executionMode: () => (loadConfig() ?? config).executionMode,
+      executionMode: () => readBoundSession(directory) ? "foreground" : (loadConfig() ?? config).executionMode,
       onTask: executeTask,
       onReply: async (task, data) => {
         if (data.type === "permission") {
@@ -579,7 +614,32 @@ const plugin: PluginDef = {
     return () => {
       stopped = true
       controller.abort()
+      // 收尾残留轮次（2026-11-26）：dispose（插件热重载/服务重启）可能发生在轮次中间，
+      // monRounds/a2aRuns 都在内存里，新实例不继承——旧轮的 idle/终态帧就永远发不出去：
+      //   - 监控轮停在 working，nexus 一直显示「执行中」，只能等下一轮开轮时被服务端
+      //     supersede 兜底（handle_monitor_event 715-727）；
+      //   - A2A 任务轮停在 working，等 AGENT_SWARM_CALL_TIMEOUT（默认 1h）才置 failed。
+      // 这里在关 WS 前尽力补发：监控轮补 idle；已注入未收尾的 A2A 任务标 failed
+      // （「插件实例重启，任务被中断」——比挂 1 小时诚实，failed 也会让服务端
+      // _kick_queued 立刻拉起排队中的下一个任务）。WS 已断时帧进 send 缓冲，进程
+      // 直接退出则随缓冲丢失——尽力而为，服务端兜底仍在。
+      for (const [sid, round] of monRounds) {
+        monitorEmit({ roundKey: round.roundKey, sessionId: sid, type: "idle" })
+        log(`monitor ${round.roundKey.slice(0, 28)}: idle (dispose flush)`)
+      }
+      monRounds.clear()
+      for (const [taskId, run] of a2aRuns) {
+        if (!run.injected) continue
+        const task: A2aTaskRef = { taskId, contextId: taskId }
+        a2aEmit(statusUpdate(task, "failed", { final: true, message: agentMessage("插件实例重启，任务被中断", task), metadata: { session_id: run.sessionId } }))
+        log(`a2a ${taskId.slice(0, 8)}: failed (dispose flush)`)
+      }
+      a2aRuns.clear()
       nexus?.close()
+      if (hbTimer) {
+        clearInterval(hbTimer)
+        hbTimer = null
+      }
       // 不主动 workspace_offline：在线由 CLI 插件的心跳维持，同项目可能多开 TUI，
       // 主动下线会把还开着的那台一起打下去（让它 90s 心跳超时自然过期更稳）
       log("v2 disposed")
