@@ -11,6 +11,17 @@
   <a href="./LICENSE-COMMERCIAL.md">Commercial License</a>
 </p>
 
+## Supported Agents
+
+| Agent | Integration | Tasks | Monitor | Permissions | Install |
+|---|---|---|---|---|---|
+| **opencode** (V1/V2 auto-detected) | plugin, auto-discovered (`~/.config/opencode/plugins/agent-swarm/`) | foreground injection or background sessions | ✅ | ✅ (remote reply) | restart opencode |
+| **claude code** | remote MCP + keepalive (`keepalive.mjs`) | background sessions only | ✅ | — | restart claude |
+| **deepseek harness (dsh)** | Cordus plugin bundle | per-caller sessions (resident server, browser can close) | ✅ | ✅ (remote reply) | restart dsh |
+| **Codex CLI** | stdio MCP bridge + resident worker (`swarm-mcp.mjs`) | bound TUI session or isolated App Server threads | ✅ | — | restart codex |
+
+All four are detected and installed/updated by the desktop [Plugin Manager](docs/plugin-manager.md) (Windows EXE / Linux DEB on the home page), or via the one-line install scripts. Any other MCP-capable client can also join by pointing at the `/mcp/` endpoint directly.
+
 <div align="center">
 
 ![Home](docs/images/index.png)
