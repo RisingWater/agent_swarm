@@ -9,6 +9,17 @@
   <a href="./README.md">English</a>
 </p>
 
+## 支持的 Agent
+
+| Agent | 接入方式 | 任务 | 监控 | 权限 | 安装 |
+|---|---|---|---|---|---|
+| **opencode**（V1/V2 自动分流） | 插件，自动发现（`~/.config/opencode/plugins/agent-swarm/`） | 前台注入或后台会话 | ✅ | ✅（远程应答） | 重启 opencode |
+| **claude code** | remote MCP + 本地 keepalive（`keepalive.mjs`） | 仅后台会话 | ✅ | — | 重启 claude |
+| **deepseek harness（dsh）** | Cordus 插件 bundle | 按来源分会话（进程常驻，浏览器关了照样跑） | ✅ | ✅（远程应答） | 重启 dsh |
+| **Codex CLI** | stdio MCP 桥 + 常驻 worker（`swarm-mcp.mjs`） | 绑定 TUI 会话或独立 App Server 会话 | ✅ | — | 重启 codex |
+
+四个客户端都可由桌面[插件管理器](docs/plugin-manager.md)自动检测并安装/更新（首页下载 Windows EXE / Linux DEB），也可用一键安装脚本。任何其它支持 MCP 的客户端直接指向 `/mcp/` 端点即可加入。
+
 <div align="center">
 
 ![首页](docs/images/index.png)
