@@ -23,6 +23,14 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -r desktop/requirements.txt "PyInstaller>=6.11,<7" Pillow
+      - if: runner.os == 'Linux'
+        run: |
+          # headless runner 无 GUI 库，PySide6 import 需要 libEGL 等（与 deb Depends 同清单）
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libfontconfig1 libgl1 libglib2.0-0 libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-render-util0 libxcb-xinerama0
       - run: python desktop/manager.py --self-test
       - run: python desktop/build.py
       - if: runner.os == 'Windows'
